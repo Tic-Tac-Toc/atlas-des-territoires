@@ -236,7 +236,8 @@ def build():
         where {num('montant_engage')} is not null""")
 
     # ---- Quartiers prioritaires de la politique de la ville (périmètres 2024)
-    g = json.load(open(un(extraire("qpv") / "GEOJSON" / "*WGS84*.geojson"), encoding="utf-8"))
+    # plusieurs fichiers en WGS84 dans l'archive (France entière, Polynésie seule) : on prend le plus gros
+    g = json.load(open(max(glob.glob(str(extraire("qpv") / "GEOJSON" / "*WGS84*.geojson")), key=os.path.getsize), encoding="utf-8"))
 
     def arrondir(o):
         return [arrondir(x) for x in o] if isinstance(o[0], list) else [round(o[0], 5), round(o[1], 5)]
@@ -367,6 +368,15 @@ def build():
                     "qpv": "com", "catnat": "com", "pprn": "com", "bpe": "niveau, code", "salaires": "niveau, code",
                     "tourisme": "niveau, code", "creations": "niveau, code", "pvd": "com", "crte": "com"}.items():
         c.execute(f"create index ix_{t} on {t} ({cols})")
+    # Garde-fou : une source tronquée ou dont le format a changé ne doit pas remplacer une base saine
+    MINIMUMS = {"fs": 2000, "delinq": 3000000, "apl": 30000, "culture": 50000, "fibre": 30000, "dot": 80000, "fv": 15000,
+                "qpv": 1300, "pvd": 1200, "crte": 25000, "catnat": 150000, "pprn": 8000, "bpe": 600000, "salaires": 50000,
+                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000}
+    trop_peu = {t: n for t, m in MINIMUMS.items() if (n := c.execute(f"select count(*) from {t}").fetchone()[0]) < m}
+    if trop_peu:
+        c.close()
+        tmp.unlink()
+        sys.exit(f"Base non remplacée : tables anormalement petites {trop_peu}")
     c.execute("create table meta as select current_date d")
     c.execute("checkpoint")
     c.close()

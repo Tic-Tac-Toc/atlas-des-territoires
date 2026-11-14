@@ -25,6 +25,7 @@
   };
   const estInsee = () => /^(insee|plus):/.test(String(S.metric));
   const estElection = () => ['gagnant', 'abstention', 'score'].includes(S.metric);
+  const voisinage = () => (S.level === 'com' && estInsee() && S.info ? (S.info.epci ? { level: 'epci', code: S.info.epci, nom: S.info.epci_nom } : { level: 'dep', code: S.info.dep, nom: 'département' }) : null);
   const parCirco = () => S.decoupage === 'circo' && ['fr', 'reg', 'dep'].includes(S.level);
   const suffixeDecoupage = () => (parCirco() ? 'decoupage=circo' : '');
   const dateFr = (s) => (s ? s.split('-').reverse().join('/') : '');
@@ -305,7 +306,7 @@
     const el2 = S.elections.find((e) => e.id === S.election);
     let h = `<h4>${esc(carte.metric === 'insee' ? (carte.source || `INSEE ${carte.annee || ''}`) : (el2 ? el2.nom : ''))}</h4>`;
     if (carte.metric === 'insee') {
-      h += `<div>${esc(carte.titre)} <span class="muted">(${esc(carte.unite)})</span></div>
+      h += `${voisinage() ? `<div class="note">${esc(S.info.nom)} parmi les communes de : ${esc(voisinage().nom)}</div>` : ''}<div>${esc(carte.titre)} <span class="muted">(${esc(carte.unite)})</span></div>
         <div class="degrade" style="background:linear-gradient(90deg, ${melange(ech.base, 0.08)}, ${ech.base})"></div>
         <div class="bornes"><span>${fmtVal(ech.min, carte.format)}</span><span>${fmtVal(ech.max, carte.format)}</span></div>`;
     } else if (carte.metric === 'gagnant') {
@@ -330,7 +331,7 @@
     map.setFilter('bv-fill', filtre); map.setFilter('bv-line', filtre);
     map.setFilter('bv-sel', S.level === 'bv' ? ['==', ['get', 'codeBureauVote'], S.code] : ['==', '1', '0']);
     if (S.level !== 'bv') {
-      const b = S.level === 'fr' ? FRANCE : etendue(parBureau ? geo.contour : (geo.contour && geo.contour.length ? geo.contour : geo.features));
+      const b = S.level === 'fr' ? FRANCE : etendue(parBureau ? geo.contour : (geo.contour && geo.contour.length && !geo.voisinage ? geo.contour : geo.features));
       if (b) map.fitBounds(b, { padding: { top: 90, bottom: 60, left: 40, right: 40 }, duration: 600, maxZoom: 15 });
     }
     majCirconscriptions();
@@ -339,6 +340,7 @@
   async function majCarte() {
     const jeton = S.jeton;
     await quandCarte;
+    if (S.level === 'com' && S.geo && !!S.geo.voisinage !== !!voisinage()) return chargerGeo(jeton);  // changer de fond : bureaux de vote ou communes voisines
     if (S.metric === 'aucun' || (!S.election && !estInsee())) {
       S.carte = null; styleCarte(); legende(null); $('#chargement').hidden = true; return;
     }
@@ -348,7 +350,7 @@
       if (S.metric === 'score') p.set('cle', S.cle ?? '');
       if (parCirco()) p.set('decoupage', 'circo');
       const carte = estInsee()
-        ? await api(`/api/${S.metric.split(':')[0]}/carte?` + new URLSearchParams({ level: S.level, code: S.code, cle: S.metric.split(':')[1], ...(parCirco() ? { decoupage: 'circo' } : {}) }))
+        ? await api(`/api/${S.metric.split(':')[0]}/carte?` + new URLSearchParams({ level: (voisinage() || S).level, code: (voisinage() || S).code, cle: S.metric.split(':')[1], ...(parCirco() ? { decoupage: 'circo' } : {}) }))
         : await api('/api/elections/carte?' + p);
       if (jeton !== S.jeton) return;
       S.carte = carte;
@@ -493,8 +495,11 @@
   async function chargerGeo(jeton) {
     $('#chargement').hidden = false;
     const s = suffixeDecoupage();
-    S.geo = await api(`/api/geo/${S.level}/${encodeURIComponent(S.code)}${s ? '?' + s : ''}`);
+    const v = voisinage();
+    const geo = await api(v ? `/api/geo/${v.level}/${encodeURIComponent(v.code)}` : `/api/geo/${S.level}/${encodeURIComponent(S.code)}${s ? '?' + s : ''}`);
     if (jeton !== S.jeton) return;
+    if (v) { geo.voisinage = v; geo.contour = geo.features.filter((f) => f.properties.code === S.code); }
+    S.geo = geo;
     await majGeometrie(jeton);
     if (S.progsActifs.size) majProgrammes();
     await majCarte();
@@ -597,7 +602,7 @@
     $('#sel-decoupage').hidden = !dec;
     if (dec) $('#sel-decoupage').innerHTML = dec.map(([v, l]) => `<option value="${v}" ${v === (parCirco() ? 'circo' : '') ? 'selected' : ''}>${l}</option>`).join('');
     const m = $('#sel-metric');
-    const insee = ['com', 'bv'].includes(S.level) ? [] : S.indicateurs;
+    const insee = S.level === 'bv' ? [] : S.indicateurs;
     m.innerHTML = '<option value="aucun">Limites et repères</option>' +
       (insee.length ? `<optgroup label="Population et société (INSEE)">${insee.map((i) => `<option value="insee:${i.cle}">${esc(i.nom)}</option>`).join('')}</optgroup>` : '') +
       (insee.length && S.indicPlus.length ? `<optgroup label="Services, sécurité, économie">${S.indicPlus.map((i) => `<option value="plus:${i.cle}">${esc(i.nom)}</option>`).join('')}</optgroup>` : '') +
@@ -864,7 +869,7 @@
     const d = await api(`/api/insee/${S.level}/${S.code}`);
     if (jeton !== S.jeton) return;
     if (d.vide) { contenu.innerHTML = '<div class="vide">Pas de données INSEE pour ce territoire.</div>'; return; }
-    const cartographiable = !['com', 'bv'].includes(S.level);
+    const cartographiable = S.level !== 'bv';
     let h = '';
     if (d.approx) h += '<div class="source" style="margin:0 0 10px">Circonscription : valeurs obtenues en additionnant les communes rattachées (approximation pour les communes partagées entre plusieurs circonscriptions).</div>';
     h += bloc('Indicateurs clés', `<div class="indics">${d.cles.map((k) => {
@@ -1136,7 +1141,7 @@
   // ------------------------------------------- services, sécurité, aides (base annexe)
   const dec = (v, n = 1) => (v == null ? '—' : v.toLocaleString('fr-FR', { minimumFractionDigits: n, maximumFractionDigits: n }));
   const fmtSyn = (v, f) => (v == null ? '—' : f === 'eur' ? n0(v) + ' €' : f === 'nb' ? n0(v) : f === 'pct' ? pc(v) : dec(v, f === 'dec2' ? 2 : 1));
-  const cartoPossible = () => !['com', 'bv'].includes(S.level);
+  const cartoPossible = () => S.level !== 'bv';
   const brancherCartes = () => contenu.querySelectorAll('[data-plus]').forEach((el) => el.addEventListener('click', () => cartographier('plus:' + el.dataset.plus)));
   const noteCirco = '<div class="source" style="margin:0 0 10px">Circonscription : valeurs obtenues en additionnant les communes rattachées.</div>';
   const replie = (titre, html) => `<details class="replie"><summary>${titre}</summary>${html}</details>`;
@@ -1341,7 +1346,7 @@
     }
     S.level = level; S.code = code; S.cle = null; S.carte = null; ent.page = 1;
     if (S.metric === 'score') S.metric = 'gagnant';
-    if (estInsee() && ['com', 'bv'].includes(level)) { S.metric = 'aucun'; S.metricAuto = true; }
+    if (estInsee() && level === 'bv') { S.metric = 'aucun'; S.metricAuto = true; }
     const jeton = ++S.jeton;
     contenu.innerHTML = attente;
     $('#panel').scrollTop = 0;

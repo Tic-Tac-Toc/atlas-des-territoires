@@ -24,6 +24,7 @@
   const code = P.get('code') || 'fr';
   const c = encodeURIComponent(code);
   const feuille = $('#feuille');
+  const NOTE = P.get('mode') === 'note';  // note de déplacement : l'essentiel avant une visite
 
   let info, elections;
   try {
@@ -45,6 +46,21 @@
   ]);
 
   const syn = await sur(api(`/api/plus/synthese/${level}/${c}`));
+  const [aides, services] = NOTE ? await Promise.all([sur(api(`/api/plus/aides/${level}/${c}`)), sur(api(`/api/plus/services/${level}/${c}`))]) : [null, null];
+  const fmtS = (v, f) => (v == null ? '—' : f === 'eur' ? n0(v) + ' €' : f === 'nb' ? n0(v) : f === 'pct' ? pc(v)
+    : v.toLocaleString('fr-FR', { minimumFractionDigits: f === 'dec2' ? 2 : 1, maximumFractionDigits: f === 'dec2' ? 2 : 1 }));
+  // Indicateurs qui s'écartent le plus de la moyenne nationale (même règle que dans l'application)
+  const saillants = () => {
+    const cand = [];
+    if (insee && !insee.vide) insee.cles.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtVal(x, k.format), pct: k.format !== 'eur' && k.format !== 'nb' }));
+    if (syn) syn.indicateurs.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtS(x, k.format), pct: k.format === 'pct' }));
+    return cand.filter((x) => x.v != null && x.f != null && x.f > 0 && x.v >= 0).map((x) => {
+      const ratio = x.v / x.f, pts = x.v - x.f, l = Math.abs(Math.log(Math.max(ratio, 0.05)));
+      const ecart = x.pct ? `${pts >= 0 ? '+' : '−'}${Math.abs(pts).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} pt`
+        : ratio >= 1.5 ? `× ${ratio.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}` : `${ratio >= 1 ? '+' : '−'}${Math.abs(100 * (ratio - 1)).toFixed(0)} %`;
+      return { nom: x.nom, valeur: x.fmt(x.v), france: x.fmt(x.f), ecart, score: x.pct ? Math.min(l, Math.abs(pts) / 8) : l, haut: ratio >= 1 };
+    }).filter((x) => x.score >= 0.22).sort((a, b) => b.score - a.score).slice(0, 8);
+  };
   // ------------------------------------------------------------------ rendu
   const pop = info.population ?? info.population_approx;
   const kpis = [];
@@ -77,7 +93,7 @@
 
   let h = `<header class="tete"><div><div class="niveau">${NIVEAUX[level]}${['com', 'dep'].includes(level) ? ' · ' + esc(code) : ''}</div>
       <h1>${esc(info.nom)}</h1><div class="fil">${(info.parents || []).filter((p) => p.level !== 'fr').map((p) => esc(p.nom)).join(' › ')}</div></div>
-    <div class="date">Fiche territoriale<br>éditée le ${new Date().toLocaleDateString('fr-FR')}</div></header>
+    <div class="date">${NOTE ? 'Note de déplacement' : 'Fiche territoriale'}<br>éditée le ${new Date().toLocaleDateString('fr-FR')}</div></header>
     <div class="kpis">${kpis.slice(0, 6).map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('')}</div>
     <div class="deux">
       <section><h2>Carte du territoire</h2><div id="carte"></div>
@@ -85,7 +101,7 @@
       <section><h2>Qui représente ce territoire</h2>${groupesCles.map((g) => g.elus.map((e) => carteElu(e, g.titre)).join('')).join('') || '<div style="color:var(--doux)">Voir le détail dans l\'application.</div>'}</section>
     </div>`;
 
-  if (insee && !insee.vide && insee.cles.length) {
+  if (!NOTE && insee && !insee.vide && insee.cles.length) {
     const moitie = Math.ceil(insee.cles.length / 2);
     const tab = (l) => `<table><tr><th></th><th class="num">${esc(info.nom.length > 18 ? 'Territoire' : info.nom)}</th>${level !== 'fr' ? '<th class="num">France</th><th class="num">Écart</th>' : ''}</tr>
       ${l.map((k) => { const e = k.france != null ? k.valeur - k.france : null;
@@ -94,26 +110,50 @@
     h += `<section><h2>Population, emploi, logement, niveau de vie (INSEE 2023)</h2><div class="deux">${tab(insee.cles.slice(0, moitie))}${tab(insee.cles.slice(moitie))}</div></section>`;
   }
 
-  if (syn && syn.indicateurs.length) {
-    const fmtS = (v, f) => (v == null ? '—' : f === 'eur' ? n0(v) + ' €' : f === 'nb' ? n0(v) : f === 'pct' ? pc(v)
-      : v.toLocaleString('fr-FR', { minimumFractionDigits: f === 'dec2' ? 2 : 1, maximumFractionDigits: f === 'dec2' ? 2 : 1 }));
+  if (!NOTE && syn && syn.indicateurs.length) {
     const groupes = [...new Set(syn.indicateurs.map((k) => k.groupe))];
     const tab = (gs) => `<table>${gs.map((g) => `<tr><th>${esc(g)}</th><th class="num">${esc(info.nom.length > 18 ? 'Territoire' : info.nom)}</th>${level !== 'fr' ? '<th class="num">France</th>' : ''}</tr>
       ${syn.indicateurs.filter((k) => k.groupe === g).map((k) => `<tr><td>${esc(k.nom)}</td><td class="num"><b>${fmtS(k.valeur, k.format)}</b></td>${level !== 'fr' ? `<td class="num">${fmtS(k.france, k.format)}</td>` : ''}</tr>`).join('')}`).join('')}</table>`;
     h += `<section data-opt="services"><h2>Services, sécurité, aides de l'État, économie</h2><div class="deux">${tab(groupes.slice(0, 1))}${tab(groupes.slice(1))}</div></section>`;
   }
 
-  const valides = res.filter((r) => r && !r.vide);
-  if (valides.length) h += `<section><h2>Derniers scrutins — premiers tours</h2><div class="deux" style="row-gap:10px">${valides.map(scrutin).join('')}</div></section>`;
-  if (hist && hist.scrutins.length > 3) h += `<section><h2>Trajectoire électorale depuis 1999 (présidentielle, législatives, européennes — 1ers tours)</h2><div style="height:48mm"><canvas id="g-hist"></canvas></div></section>`;
+  if (NOTE) {
+    const court = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
+    const sa = level === 'fr' ? [] : saillants();
+    if (sa.length) h += `<section><h2>À retenir — ce qui distingue ce territoire de la moyenne nationale</h2><table>
+      ${sa.map((s) => `<tr><td><span class="${s.haut ? 'moins' : 'plus'}" style="color:${s.haut ? '#b45309' : '#0e7490'}">${s.haut ? '▲' : '▼'}</span> ${esc(s.nom)}</td><td class="num"><b>${s.valeur}</b></td><td class="num" style="color:var(--doux)">France ${s.france}</td><td class="num">${s.ecart}</td></tr>`).join('')}</table></section>`;
+    if (aides && (aides.dotations.n || aides.fonds_vert.n)) {
+      const d = aides.dotations, f = aides.fonds_vert;
+      const lignes = [...d.projets.slice(0, 6).map((x) => [x.annee, x.dispositif, x.intitule, x.nom, x.subvention]), ...f.projets.slice(0, 3).map((x) => [x.annee, 'Fonds vert', x.intitule, x.nom, x.montant])];
+      h += `<section><h2>Ce que l'État a financé récemment</h2>
+        <div class="sous" style="color:var(--doux);margin-bottom:3px">${d.n ? `Dotations d'investissement : <b>${eur(d.total)}</b> pour ${n0(d.n)} projets` : ''}${d.n && f.n ? ' · ' : ''}${f.n ? `Fonds vert : <b>${eur(f.total)}</b> pour ${n0(f.n)} projets` : ''}</div>
+        <table>${lignes.map(([a, disp, titre, qui, m]) => `<tr><td style="white-space:nowrap;color:var(--doux)">${a} · ${esc(disp)}</td><td>${esc(court(titre, 95))}${level !== 'com' && qui ? ` <span style="color:var(--doux)">— ${esc(court(qui, 30))}</span>` : ''}</td><td class="num"><b>${eur(m)}</b></td></tr>`).join('')}</table></section>`;
+    }
+    if (services) {
+      const s = services, l = [];
+      const noms = (a, n) => a.slice(0, n).map((x) => esc(x.nom)).join(', ') + (a.length > n ? '…' : '');
+      if (s.france_services.n) l.push(['France services', `<b>${n0(s.france_services.n)}</b>${s.france_services.liste.length ? ' — ' + noms(s.france_services.liste, 3) : ''}`]);
+      if (s.qpv_n) l.push(['Quartiers prioritaires', `<b>${n0(s.qpv_n)}</b>${s.qpv.length ? ' — ' + noms(s.qpv, 5) : ''}`]);
+      if (s.education && s.education.etabs.length) l.push(['Établissements scolaires', s.education.etabs.map((e) => `<b>${n0(e.n)}</b> ${{ Ecole: 'écoles', 'Collège': 'collèges', 'Lycée': 'lycées' }[e.type]}${e.rep ? ` (${e.rep} en éducation prioritaire)` : ''}`).join(', ')]);
+      if (s.gares.n) l.push(['Gares', `<b>${n0(s.gares.n)}</b> — ${s.gares.liste.slice(0, 3).map((g) => `${esc(g.nom)}${g.voyageurs ? ` (${n0(g.voyageurs)} voyageurs par an)` : ''}`).join(', ')}`]);
+      const mg = s.sante.find((x) => x.cle === 'mg');
+      if (mg) l.push(['Accès aux soins', `<b>${mg.valeur.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}</b> consultations de généraliste accessibles par habitant et par an (France ${mg.france.toLocaleString('fr-FR', { maximumFractionDigits: 1 })})`]);
+      if (s.fibre) l.push(['Fibre', `<b>${pc(s.fibre.pct)}</b> des locaux raccordables`]);
+      if (l.length) h += `<section><h2>Sur place</h2><table>${l.map(([k, v]) => `<tr><td style="white-space:nowrap;color:var(--doux);width:38mm">${k}</td><td>${v}</td></tr>`).join('')}</table></section>`;
+    }
+  }
 
-  if (insee && !insee.vide && insee.blocs.length) {
+  const valides = res.filter((r) => r && !r.vide).slice(0, NOTE ? 2 : 9);
+  if (valides.length) h += `<section><h2>Derniers scrutins — premiers tours</h2><div class="deux" style="row-gap:10px">${valides.map(scrutin).join('')}</div></section>`;
+  if (!NOTE && hist && hist.scrutins.length > 3) h += `<section><h2>Trajectoire électorale depuis 1999 (présidentielle, législatives, européennes — 1ers tours)</h2><div style="height:48mm"><canvas id="g-hist"></canvas></div></section>`;
+
+  if (!NOTE && insee && !insee.vide && insee.blocs.length) {
     const garde = ['ages', 'csp', 'diplomes', 'emplois', 'statut', 'mobilite'];
     h += `<section data-opt="detail"><h2>Structure détaillée (INSEE 2023${level !== 'fr' ? ', France entre parenthèses' : ''})</h2><div class="rep">${insee.blocs.filter((b) => garde.includes(b.cle)).map((b) => `<div><h3>${esc(b.titre)}</h3>
       ${b.items.map((i) => `<div class="l"><span>${esc(i.nom)}</span><span class="num"><b>${pc(i.pct)}</b>${i.france != null ? ` <span style="color:var(--doux)">(${pc(i.france)})</span>` : ''}</span></div>`).join('')}</div>`).join('')}</div></section>`;
   }
 
-  if (fin && fin.annees && fin.annees.length) {
+  if (!NOTE && fin && fin.annees && fin.annees.length) {
     const ans = fin.annees.slice(-5);
     const lignes = ['Recettes de fonctionnement', 'Dépenses de fonctionnement', 'Epargne brute', "Dépenses d'investissement", 'Encours de dette'];
     const der = ans[ans.length - 1];
@@ -130,6 +170,10 @@
     OFGL ; ANCT ; DREES (accès aux soins) ; ministère de l'Intérieur, SSMSI (délinquance enregistrée) ; Géorisques (GASPAR) ; DGCL (dotations) ; ministère de la Transition écologique (Fonds vert) ; IGN (fond de carte). Les étiquettes politiques des députés sont déduites des législatives 2024 ; le regroupement en blocs politiques est indicatif.
     ${info.population_approx != null ? 'Circonscription : données INSEE obtenues par addition des communes rattachées.' : ''} Atlas des territoires — outil local.</footer>`;
   feuille.innerHTML = h;
+  document.querySelectorAll('.barre label').forEach((l) => { l.style.display = NOTE ? 'none' : ''; });
+  const bascule = $('#bascule');
+  if (bascule) { const q2 = new URLSearchParams(P); if (NOTE) q2.delete('mode'); else q2.set('mode', 'note'); bascule.href = '/fiche?' + q2; bascule.textContent = NOTE ? 'Voir la fiche complète' : 'Voir la note de déplacement'; }
+  if (NOTE) document.title = `Note — ${info.nom}`;
 
   // ------------------------------------------------------------------ options
   const opt = (id, cle) => { const el = $(id); const maj = () => document.querySelectorAll(`[data-opt="${cle}"]`).forEach((s) => { s.style.display = el.checked ? '' : 'none'; }); el.addEventListener('change', maj); maj(); };

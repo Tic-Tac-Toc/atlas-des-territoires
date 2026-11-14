@@ -57,28 +57,33 @@ def _delit(*indics):
 
 
 CARTES = {
-    "apl_mg": ("Accès aux médecins généralistes", "dec", "consultations par an et par habitant", "#0e7490", "DREES 2024",
+    "apl_mg": ("Accès aux médecins généralistes", "dec", "consultations par an et par habitant", "#0e7490", "DREES {apl}",
                "select com, mg * pop_mg num, pop_mg den from plus.apl where mg is not null", 1),
-    "apl_inf": ("Accès aux infirmiers", "nb", "équivalents temps plein pour 100 000 hab.", "#0e7490", "DREES 2024",
+    "apl_inf": ("Accès aux infirmiers", "nb", "équivalents temps plein pour 100 000 hab.", "#0e7490", "DREES {apl}",
                 "select com, inf * pop_inf num, pop_inf den from plus.apl where inf is not null", 1),
-    "fibre": ("Locaux raccordables à la fibre", "pct", "en %", "#5b3fa0", "ANCT 2026",
+    "fibre": ("Locaux raccordables à la fibre", "pct", "en %", "#5b3fa0", "ANCT {fibre}",
               "select com, ftth num, locaux den from plus.fibre", 100),
-    "cambriolages": ("Cambriolages de logement", "dec", "pour 1 000 habitants", "#b42318", "SSMSI 2025",
+    "cambriolages": ("Cambriolages de logement", "dec", "pour 1 000 habitants", "#b42318", "SSMSI {delinq}",
                      _delit("Cambriolages de logement"), 1000),
-    "violences": ("Violences physiques", "dec", "victimes pour 1 000 habitants", "#b42318", "SSMSI 2025",
+    "violences": ("Violences physiques", "dec", "victimes pour 1 000 habitants", "#b42318", "SSMSI {delinq}",
                   _delit("Violences physiques hors cadre familial", "Violences physiques intrafamiliales"), 1000),
-    "degradations": ("Destructions et dégradations", "dec", "pour 1 000 habitants", "#b42318", "SSMSI 2025",
+    "degradations": ("Destructions et dégradations", "dec", "pour 1 000 habitants", "#b42318", "SSMSI {delinq}",
                      _delit("Destructions et dégradations volontaires"), 1000),
     "catnat": ("Arrêtés de catastrophe naturelle", "dec", "par commune depuis 1982", "#9a3412", "GASPAR",
                "select c.code com, count(k.com) num, 1 den from communes c left join plus.catnat k on k.com = c.code group by 1", 1),
-    "dotations": ("Dotations d'investissement de l'État", "eur", "euros par habitant, 2020-2025, projets communaux", "#1d7a5f",
+    "dotations": ("Dotations d'investissement de l'État", "eur", "euros par habitant, {dot}, projets communaux", "#1d7a5f",
                   "DGCL", "select c.code com, coalesce(sum(d.subvention), 0) num, max(c.population) den from communes c "
                   "left join plus.dot d on d.com = c.code where c.population > 0 group by 1", 1),
-    "creations": ("Créations d'entreprises", "dec", "pour 1 000 habitants en 2025", "#2b4acb", "INSEE 2025",
+    "creations": ("Créations d'entreprises", "dec", "pour 1 000 habitants en {creations}", "#2b4acb", "INSEE {creations}",
                   "select c.code com, coalesce(max(k.n), 0) num, max(c.population) den from communes c left join plus.creations k "
-                  "on k.niveau = 'COM' and k.code = c.code and k.annee = 2025 and k.activite = '_T' and k.forme = '_T' "
+                  "on k.niveau = 'COM' and k.code = c.code and k.annee = (select max(annee) from plus.creations) and k.activite = '_T' and k.forme = '_T' "
                   "where c.population > 0 group by 1", 1000),
-    "salaire": ("Salaire net mensuel moyen", "eur", "euros, secteur privé, équivalent temps plein", "#2b4acb", "INSEE 2024", None, 1),
+    "salaire": ("Salaire net mensuel moyen", "eur", "euros, secteur privé, équivalent temps plein", "#2b4acb", "INSEE {salaires}", None, 1),
+    "ips": ("Indice de position sociale des écoles", "dec", "moyenne des écoles ; 100 = moyenne nationale d'origine", "#7048e8",
+            "Éducation nationale", "select com, sum(ips) num, count(*) den from plus.ips where niveau = 'ecole' group by 1", 1),
+    "hlm": ("Logements sociaux", "pct", "en % des résidences principales", "#b45309", "Caisse des Dépôts",
+            "select h.com, h.taux * c.population num, c.population den from plus.hlm h join communes c on c.code = h.com "
+            "where c.population > 0", 1),
 }
 
 
@@ -90,6 +95,22 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
             ok = True
         except Exception as e:  # base illisible : l'application fonctionne sans ces données
             print("plus.duckdb non attachée :", e)
+
+    class _Mill(dict):
+        def __missing__(self, k):
+            return ""
+    MILL = _Mill()
+    SOURCES = []
+    if ok:
+        try:
+            SOURCES = q("select cle, nom, producteur, millesime from plus.sources")
+            MILL.update({s["cle"]: s["millesime"] for s in SOURCES})
+        except Exception:
+            pass
+
+    @app.get("/api/plus/sources")
+    def api_plus_sources():
+        return jsonify(SOURCES)
 
     def exiger(level):
         if not ok:
@@ -156,10 +177,30 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
         qpv = q(f"select v.code, v.nom, c.nom commune from plus.qpv v left join communes c on c.code = v.com "
                 f"where {wv} order by c.nom, v.nom limit 400", p)
         n_qpv = q1(f"select count(*) n from plus.qpv where {w}", p)["n"]
+        etabs = q(f"select type, count(*) n, count(*) filter (where statut = 'Privé') prive, count(*) filter (where rep <> '') rep "
+                  f"from plus.etabs where {w} group by 1 order by case type when 'Ecole' then 1 when 'Collège' then 2 else 3 end", p)
+        ips_fr = {r["niveau"]: r["v"] for r in q("select niveau, avg(ips) v from plus.ips group by 1")}
+        ips = [{"niveau": r["niveau"], "valeur": r["v"], "n": r["n"], "min": r["mn"], "max": r["mx"], "france": ips_fr.get(r["niveau"])}
+               for r in q(f"select niveau, avg(ips) v, count(*) n, min(ips) mn, max(ips) mx from plus.ips where {w} group by 1 "
+                          f"order by case niveau when 'ecole' then 1 when 'college' then 2 else 3 end", p)]
+        secondaire = []
+        if level in ("com", "epci", "circo"):
+            secondaire = q(f"select e.nom, e.type, e.statut, e.rep, c.nom commune, i.ips from plus.etabs e "
+                           f"left join communes c on c.code = e.com left join plus.ips i on i.uai = e.uai and i.niveau <> 'ecole' "
+                           f"where {cw(level, code, 'e.com')[0]} and e.type in ('Collège', 'Lycée') order by e.type, c.nom, e.nom limit 120", p)
+        hl = q1(f"select sum(h.taux * c.population) / nullif(sum(c.population), 0) v from plus.hlm h join communes c on c.code = h.com "
+                f"where {cw(level, code, 'h.com')[0]}", p)
+        hl_fr = q1("select sum(h.taux * c.population) / nullif(sum(c.population), 0) v from plus.hlm h join communes c on c.code = h.com")
+        gares = q(f"select g.nom, g.segment, g.voyageurs, c.nom commune from plus.gares g left join communes c on c.code = g.com "
+                  f"where {cw(level, code, 'g.com')[0]} order by g.voyageurs desc nulls last limit 25", p)
+        n_gares = q1(f"select count(*) n from plus.gares where {w}", p)["n"]
         if level in ("fr", "reg"):  # listes nominatives réservées aux échelles où elles restent lisibles
             fs, qpv = [], []
         return jsonify({"population": pop, "equipements": groupes, "france_services": {"n": n_fs, "liste": fs}, "sante": sante,
-                        "fibre": fibre, "culture": culture, "lieux": lieux, "qpv": qpv, "qpv_n": n_qpv, "approx": level == "circo"})
+                        "fibre": fibre, "culture": culture, "lieux": lieux, "qpv": qpv, "qpv_n": n_qpv, "approx": level == "circo",
+                        "education": {"etabs": etabs, "ips": ips, "secondaire": secondaire},
+                        "logement_social": {"taux": hl and hl["v"], "france": hl_fr and hl_fr["v"]},
+                        "gares": {"n": n_gares, "liste": gares}, "millesimes": dict(MILL)})
 
     # ------------------------------------------- synthèse (comparateur, fiche PDF)
     def synthese(level, code):
@@ -184,6 +225,12 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
                 add("Services", cle, nom, 1e4 * sum(e.get(c, 0) for c in codes) / pop, "dec1")
         f = q1(f"select sum(ftth) ftth, sum(locaux) locaux from plus.fibre where {w}", p) or {}
         add("Services", "fibre", "Locaux raccordables à la fibre", 100 * f["ftth"] / f["locaux"] if f.get("locaux") else None, "pct")
+        hl = q1(f"select sum(h.taux * c.population) / nullif(sum(c.population), 0) v from plus.hlm h join communes c on c.code = h.com "
+                f"where {cw(level, code, 'h.com')[0]}", p)
+        add("Services", "hlm", "Logements sociaux (% des résidences principales)", hl and hl["v"], "pct")
+        for niv, nom in (("ecole", "écoles"), ("college", "collèges")):
+            v = q1(f"select avg(ips) v from plus.ips where niveau = '{niv}' and {w}", p)
+            add("Services", "ips_" + niv, f"Indice de position sociale moyen des {nom}", v and v["v"], "dec1")
         add("Services", "fs", "Espaces France services", q1(f"select count(*) n from plus.fs where {w}", p)["n"], "nb")
         add("Services", "qpv", "Quartiers prioritaires de la ville", q1(f"select count(*) n from plus.qpv where {w}", p)["n"], "nb")
         d = {r["indic"]: r["n"] for r in q(f"select indic, sum(n) n from plus.delinq where annee = {A_DELINQ} and {w} group by 1", p)}
@@ -202,17 +249,17 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
         add("Sécurité et risques", "catnat", "Catastrophes naturelles reconnues par commune depuis 1982", ncat / nc if nc else None, "dec1")
         if pop:
             wd, pd_ = filtre_aides(level, code, "dot")
-            add("Aides de l'État", "dotations", "Dotations d'investissement 2020-2025, par habitant",
+            add("Aides de l'État", "dotations", f"Dotations d'investissement {MILL['dot']}, par habitant",
                 (q1(f"select sum(subvention) n from plus.dot where {wd}", pd_)["n"] or 0) / pop, "eur")
             wv, pv = filtre_aides(level, code, "fv")
-            add("Aides de l'État", "fonds_vert", "Fonds vert 2023-2025, par habitant",
+            add("Aides de l'État", "fonds_vert", f"Fonds vert {MILL['fv']}, par habitant",
                 (q1(f"select sum(montant) n from plus.fv where {wv}", pv)["n"] or 0) / pop, "eur")
         if level == "circo":
             src, ps = "niveau = 'COM' and code in (select com from com_circo where circo = ?)", [code]
         else:
             src, ps = "niveau = ? and code = ?", [NIV[level], "F" if level == "fr" else code]
-        cr = q1(f"select sum(n) n from plus.creations where {src} and annee = 2025 and activite = '_T' and forme = '_T'", ps)["n"]
-        add("Économie", "creations", "Créations d'entreprises en 2025 pour 1 000 hab.", 1000 * cr / pop if cr and pop else None, "dec1")
+        cr = q1(f"select sum(n) n from plus.creations where {src} and annee = (select max(annee) from plus.creations) and activite = '_T' and forme = '_T'", ps)["n"]
+        add("Économie", "creations", f"Créations d'entreprises en {MILL['creations']} pour 1 000 hab.", 1000 * cr / pop if cr and pop else None, "dec1")
         if level != "circo":
             s = q1(f"select v from plus.salaires where {src} and sexe = '_T' and pcs = '_T'", ps)
             add("Économie", "salaire", "Salaire net mensuel moyen du secteur privé", s and s["v"], "eur")
@@ -346,6 +393,41 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
             out["tourisme"]["lignes"] = [l for l in out["tourisme"]["lignes"] if l["n"]]
         return jsonify(out)
 
+    # ----------------------------------------------------- territoires semblables
+    @app.get("/api/plus/semblables/<level>/<code>")
+    def api_plus_semblables(level, code):
+        """Territoires de même nature et de population proche, pour proposer des comparaisons parlantes."""
+        if level == "com":
+            moi = q1("select population, dep, reg from communes where code = ?", [code])
+            if not moi or not moi["population"]:
+                return jsonify([])
+            def proches(cond, val):
+                return q(f"select 'com' level, code, nom, population from communes where {cond} = ? and code <> ? and population > 0 "
+                         f"and not {ARR} order by abs(ln(population) - ln(?)) limit 4", [val, code, moi["population"]])
+            rows = proches("dep", moi["dep"])
+            if not rows or max(abs(r["population"] / moi["population"] - 1) for r in rows[:3]) > 0.5:
+                rows = proches("reg", moi["reg"])  # pas de commune comparable dans le département : on élargit à la région
+            return jsonify(rows)
+        if level == "epci":
+            moi = q1("select population from epcis where code = ?", [code])
+            if not moi or not moi["population"]:
+                return jsonify([])
+            reg = q1("select reg from communes where epci = ? group by 1 order by count(*) desc limit 1", [code])
+            return jsonify(q("select 'epci' level, code, nom, population from epcis where code <> ? and population > 0 and code in "
+                             "(select epci from communes where reg = ?) order by abs(ln(population) - ln(?)) limit 4",
+                             [code, reg and reg["reg"], moi["population"]]))
+        if level in ("dep", "reg"):
+            col = level
+            pops = q(f"select {col} code, sum(population) population from communes where not {ARR} group by 1")
+            moi = next((r for r in pops if r["code"] == code), None)
+            if not moi or not moi["population"]:
+                return jsonify([])
+            noms = {r["code"]: r["nom"] for r in q(f"select code, nom from {'departements' if level == 'dep' else 'regions'}")}
+            autres = sorted((r for r in pops if r["code"] != code and r["population"] and r["code"] in noms),
+                            key=lambda r: abs(r["population"] / moi["population"] - 1))[:4]
+            return jsonify([{"level": level, "code": r["code"], "nom": noms[r["code"]], "population": r["population"]} for r in autres])
+        return jsonify([])
+
     # ------------------------------------------------------------------- carte
     @app.get("/api/plus/indicateurs")
     def api_plus_indicateurs():
@@ -359,6 +441,7 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
         if not ok or level in ("com", "bv") or cle not in CARTES:
             return jsonify(vide)
         lib, fmt, unite, coul, source, sql, mult = CARTES[cle]
+        unite, source = unite.format_map(MILL), source.format_map(MILL)
         base = {"metric": "insee", "format": fmt, "couleur": coul, "titre": lib, "unite": unite, "source": source}
         par_circo = a.get("decoupage") == "circo" and level in ("fr", "reg", "dep")
         if sql is None:  # salaire : moyenne non additive, lue au niveau publié par l'INSEE
@@ -400,6 +483,15 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
             if level in ("fr", "reg"):  # trop de bibliothèques à cette échelle : on garde les lieux les plus structurants
                 types = "'Musée', 'Théâtre', 'Scène', 'Opéra', 'Centre d''art'"
             rows = q(f"select nom, type detail, lon, lat from plus.culture where {w} and type in ({types}) and lat is not null limit 6000", p)
+        elif couche == "gares":
+            rows = q(f"select nom, coalesce(segment, 'Gare') || coalesce(' · ' || cast(cast(voyageurs as bigint) as varchar) "
+                     f"|| ' voyageurs par an', '') detail, lon, lat from plus.gares where {w}", p)
+        elif couche == "etabs":
+            types = "'Collège', 'Lycée'" if level != "com" else "'Ecole', 'Collège', 'Lycée'"
+            if level in ("fr", "reg"):
+                types = "'Lycée'"
+            rows = q(f"select nom, type || ' ' || lower(coalesce(statut, '')) || case when rep <> '' then ' · ' || rep else '' end detail, "
+                     f"lon, lat from plus.etabs where {w} and type in ({types}) limit 8000", p)
         else:
             abort(400)
         return jsonify({"type": "FeatureCollection", "features": [

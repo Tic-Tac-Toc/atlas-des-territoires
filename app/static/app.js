@@ -51,6 +51,10 @@
     com: ['synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'foncier', 'elus', 'elections'],
     bv: ['elections'],
   };
+  // Familles d'onglets : un premier rang de familles, un second rang de rubriques quand il y en a plusieurs
+  const FAMILLES = [['Fiche', ['synthese']], ['Population', ['insee']], ['Cadre de vie', ['services', 'securite']],
+    ['Économie', ['economie', 'finances', 'aides', 'foncier']], ['Politique', ['elus', 'elections']], ['Comparer', ['comparer']]];
+  const RUBRIQUES = { services: 'Services et équipements', securite: 'Sécurité et risques', economie: 'Activité', finances: 'Finances locales', aides: "Aides de l'État", foncier: 'Foncier', elus: 'Élus', elections: 'Élections' };
   const TYPES = { pres: 'Présidentielle', legi: 'Législatives', euro: 'Européennes', muni: 'Municipales', regi: 'Régionales', dpmt: 'Départementales', cant: 'Cantonales' };
   const ABR = { pres: 'Prés.', legi: 'Lég.', euro: 'Eur.', muni: 'Mun.', regi: 'Rég.', dpmt: 'Dép.', cant: 'Cant.' };
 
@@ -161,11 +165,15 @@
         'text-offset': ['case', ['==', ['get', 'prog'], 1], ['literal', [0, 1.0]], ['literal', [0, 0.5]]],
         'text-size': ['case', ['<', ['get', 'rang'], 3], 14.5, 12.5], 'symbol-sort-key': ['get', 'rang'], 'text-padding': 4 },
       paint: { 'text-color': '#161a26', 'text-halo-color': 'rgba(255,255,255,.95)', 'text-halo-width': 1.8 } });
-    ['qpv', 'lieux-culture', 'lieux-fs'].forEach((s) => map.addSource(s, { type: 'geojson', data: VIDE }));
+    ['qpv', 'lieux-culture', 'lieux-fs', 'lieux-gares', 'lieux-etabs'].forEach((s) => map.addSource(s, { type: 'geojson', data: VIDE }));
     map.addLayer({ id: 'qpv-fill', type: 'fill', source: 'qpv', paint: { 'fill-color': '#c2255c', 'fill-opacity': 0.28 } }, 'villes-pt');
     map.addLayer({ id: 'qpv-line', type: 'line', source: 'qpv', paint: { 'line-color': '#c2255c', 'line-width': 1.6 } }, 'villes-pt');
     map.addLayer({ id: 'lieux-culture', type: 'circle', source: 'lieux-culture',
       paint: { 'circle-radius': 4.5, 'circle-color': '#7048e8', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
+    map.addLayer({ id: 'lieux-etabs', type: 'circle', source: 'lieux-etabs',
+      paint: { 'circle-radius': 4.5, 'circle-color': '#e67700', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
+    map.addLayer({ id: 'lieux-gares', type: 'circle', source: 'lieux-gares',
+      paint: { 'circle-radius': 5.5, 'circle-color': '#161a26', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
     map.addLayer({ id: 'lieux-fs', type: 'circle', source: 'lieux-fs',
       paint: { 'circle-radius': 5.5, 'circle-color': '#1971c2', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
     map.addLayer({ id: 'points', type: 'circle', source: 'points',
@@ -195,7 +203,7 @@
       bulle.style.left = e.point.x + 'px'; bulle.style.top = e.point.y + 'px'; bulle.hidden = false;
     });
     map.on('mouseleave', 'enfants-fill', quitter);
-    const surPoint = (pt) => map.queryRenderedFeatures(pt, { layers: [...COUCHES_PROG, 'villes-pt', 'points', 'lieux-fs', 'lieux-culture'] }).length > 0;
+    const surPoint = (pt) => map.queryRenderedFeatures(pt, { layers: [...COUCHES_PROG, 'villes-pt', 'points', 'lieux-fs', 'lieux-culture', 'lieux-gares', 'lieux-etabs'] }).length > 0;
     const progsIci = (pt) => map.queryRenderedFeatures(pt, { layers: COUCHES_PROG });
     COUCHES_PROG.forEach((couche) => {
       map.on('mousemove', couche, (e) => {
@@ -241,7 +249,7 @@
         `<b>Parcelle ${esc(p.section || '')} ${esc(p.numero || '')}</b><br>Identifiant : ${esc(p.id || '')}` +
         (p.contenance ? `<br>Contenance : ${n0(p.contenance)} m²` : '')).addTo(map);
     });
-    ['lieux-fs', 'lieux-culture', 'qpv-fill'].forEach((couche) => {
+    ['lieux-fs', 'lieux-culture', 'lieux-gares', 'lieux-etabs', 'qpv-fill'].forEach((couche) => {
       map.on('mousemove', couche, (e) => {
         if (couche === 'qpv-fill' && surPoint(e.point)) return;
         const p = e.features[0].properties;
@@ -417,7 +425,7 @@
     $('#note-zone').hidden = !(tz && !(S.geo && S.geo.enfant === 'com'));
     dessinerVilles();
   }
-  const LIEUX = { fs: ['lieux-fs', 'points', 'couche=fs'], culture: ['lieux-culture', 'points', 'couche=culture'], qpv: ['qpv', 'qpv', ''] };
+  const LIEUX = { fs: ['lieux-fs', 'points', 'couche=fs'], culture: ['lieux-culture', 'points', 'couche=culture'], gares: ['lieux-gares', 'points', 'couche=gares'], etabs: ['lieux-etabs', 'points', 'couche=etabs'], qpv: ['qpv', 'qpv', ''] };
   async function majLieux() {
     const jeton = S.jeton;
     await quandCarte;
@@ -549,10 +557,18 @@
     if (i.nb_bv) k.push([n0(i.nb_bv), 'bureaux de vote']);
     if (i.codes_postaux) k.push([esc(i.codes_postaux.split(',').slice(0, 2).join(', ')), 'code postal']);
     $('#kpis').innerHTML = k.map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('');
-    const onglets = ONGLETS_PAR_NIVEAU[S.level];
-    $('#tabs').innerHTML = onglets.map((t) => `<button role="tab" data-t="${t}" class="${t === S.tab ? 'actif' : ''}">${ONGLETS[t]}</button>`).join('');
+    rendreOnglets();
     document.title = `${i.nom} — Atlas des territoires`;
     majLienFiche();
+  }
+  function rendreOnglets() {
+    const dispo = ONGLETS_PAR_NIVEAU[S.level] || [];
+    const familles = FAMILLES.map(([nom, tabs]) => [nom, tabs.filter((t) => dispo.includes(t))]).filter(([, tabs]) => tabs.length);
+    const active = familles.find(([, tabs]) => tabs.includes(S.tab));
+    $('#tabs').innerHTML = familles.map(([nom, tabs]) => `<button role="tab" data-t="${tabs.includes(S.tab) ? S.tab : tabs[0]}" class="${active && active[0] === nom ? 'actif' : ''}">${nom}</button>`).join('');
+    const sous = $('#sous-tabs');
+    sous.hidden = !(active && active[1].length > 1);
+    sous.innerHTML = sous.hidden ? '' : active[1].map((t) => `<button data-t="${t}" class="${t === S.tab ? 'actif' : ''}">${RUBRIQUES[t] || ONGLETS[t]}</button>`).join('');
   }
   function majBoutonComparer() {
     const b = $('#btn-comparer'); if (!b) return;
@@ -567,8 +583,9 @@
     const b = $('#btn-fiche');
     const t = S.level === 'bv' ? { level: 'com', code: S.code.split('_')[0] } : { level: S.level, code: S.code };
     b.href = '/fiche?' + new URLSearchParams({ ...t, ...(S.election ? { election: S.election } : {}) });
+    $('#btn-note').href = '/fiche?' + new URLSearchParams({ ...t, mode: 'note' });
   }
-  $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) location.hash = lien(S.level, S.code, b.dataset.t); });
+  ['#tabs', '#sous-tabs'].forEach((s) => $(s).addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) location.hash = lien(S.level, S.code, b.dataset.t); }));
 
   function rendreSelecteurs() {
     const sel = $('#sel-election');
@@ -639,6 +656,7 @@
       api(`/api/insee/${S.level}/${S.code}`).catch(() => null),
       ...scrutinsCles.map((e) => api(`/api/elections/resultats?election=${e.id}&level=${S.level}&code=${S.code}`).catch(() => null)),
     ]);
+    const synPlus = S.level === 'fr' ? null : await api(`/api/plus/synthese/${S.level}/${encodeURIComponent(S.code)}`).catch(() => null);
     const [elus, anct, enfants, res] = await Promise.all([
       api(`/api/elus/${S.level}/${S.code}`).catch(() => ({ groupes: [] })),
       api(`/api/anct/${S.level}/${S.code}`).catch(() => ({ programmes: [] })),
@@ -676,6 +694,14 @@
     });
     if (anct.programmes.length && S.level === 'com') faits.push(`Commune concernée par : ${anct.programmes.map((p) => `<b>${esc(p.nom)}</b>`).join(', ')}.`);
     if (faits.length) h += bloc("Carte d'identité", `<ul class="essentiel">${faits.map((f) => `<li>${f}</li>`).join('')}</ul>`);
+    const saillants = faitsSaillants(insee, synPlus);
+    if (saillants.length) {
+      h += bloc('Ce qui distingue ce territoire', `<div class="saillants">${saillants.map((s) => `<div class="saillant ${s.carte && cartoPossible() ? 'clic' : ''}" ${s.carte && cartoPossible() ? `data-metric="${s.carte}" title="Afficher sur la carte"` : ''}>
+          <span class="fleche ${s.sens}">${s.sens === 'haut' ? '▲' : '▼'}</span><div><b>${esc(s.nom)}</b>
+          <span>${s.valeur} <em>contre ${s.france} en France</em></span><small>${s.ecart}</small></div></div>`).join('')}</div>
+        <div class="source">Les écarts les plus marqués avec la moyenne nationale, parmi une trentaine d'indicateurs. Un écart n'est ni bon ni mauvais en soi.</div>`,
+        cartoPossible() ? '<small class="muted">cliquez pour cartographier</small>' : '');
+    }
     const cles = elus.groupes.filter((g) => g.elus.length <= 4).slice(0, 6);
     if (cles.length) {
       h += bloc('Qui représente ce territoire', cles.map((g) => g.elus.map((e) => carteElu(e, g.titre)).join('')).join('') +
@@ -717,12 +743,29 @@
     }
     contenu.innerHTML = h || '<div class="vide">Aucune information disponible.</div>';
     brancherTable(contenu);
+    contenu.querySelectorAll('.saillant.clic').forEach((el) => el.addEventListener('click', () => cartographier(el.dataset.metric)));
     contenu.querySelectorAll('[data-cmp]').forEach((el) => el.addEventListener('click', (e) => {
       e.preventDefault();
       const t = JSON.parse(el.dataset.cmp);
       ecrireComparaison([...lireComparaison().filter((x) => !(x.level === t.level && x.code === t.code)), t].slice(-3));
       location.hash = lien(S.level, S.code, 'comparer');
     }));
+  }
+
+  // Les indicateurs qui s'écartent le plus de la moyenne nationale (INSEE + base annexe)
+  function faitsSaillants(insee, syn) {
+    const cand = [];
+    const inseeCarto = new Set(S.indicateurs.map((i) => i.cle)), plusCarto = new Set(S.indicPlus.map((i) => i.cle));
+    if (insee && !insee.vide) insee.cles.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtVal(x, k.format), pct: k.format !== 'eur' && k.format !== 'nb', carte: inseeCarto.has(k.cle) ? 'insee:' + k.cle : null }));
+    if (syn) syn.indicateurs.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtSyn(x, k.format), pct: k.format === 'pct', carte: plusCarto.has(k.cle) ? 'plus:' + k.cle : null }));
+    return cand.filter((c) => c.v != null && c.f != null && c.f > 0 && c.v >= 0).map((c) => {
+      const ratio = c.v / c.f, pts = c.v - c.f;
+      // pour les pourcentages, un écart en points compte autant qu'un écart relatif (2 % contre 1 % n'est pas un fait marquant)
+      const score = c.pct ? Math.min(Math.abs(Math.log(Math.max(ratio, 0.05))), Math.abs(pts) / 8) : Math.abs(Math.log(Math.max(ratio, 0.05)));
+      const ecart = c.pct ? `${pts >= 0 ? '+' : '−'}${Math.abs(pts).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} point${Math.abs(pts) >= 2 ? 's' : ''}`
+        : ratio >= 1.5 ? `${ratio.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} fois la moyenne nationale` : `${ratio >= 1 ? '+' : '−'}${Math.abs(100 * (ratio - 1)).toFixed(0)} % par rapport à la France`;
+      return { nom: c.nom, valeur: c.fmt(c.v), france: c.fmt(c.f), ecart, score, sens: ratio >= 1 ? 'haut' : 'bas', carte: c.carte };
+    }).filter((c) => c.score >= 0.22).sort((a, b) => b.score - a.score).slice(0, 6);
   }
 
   function carteElu(e, titre) {
@@ -873,10 +916,17 @@
     contenu.innerHTML = bloc('Territoires comparés', `
       <div class="cmp-chips">${terr.map((t, i) => `<span class="cmp-chip" style="border-color:${COULEURS_T[i]}"><i class="pastille" style="background:${COULEURS_T[i]}"></i>${esc(t.nom)}${i ? `<button data-suppr="${i - 1}" title="Retirer">×</button>` : ''}</span>`).join('')}</div>
       ${terr.length < 4 ? `<div class="search" style="max-width:none;margin-top:10px"><input class="champ" id="cmp-q" style="width:100%" placeholder="Ajouter une commune, un département, une intercommunalité…" autocomplete="off"><ul id="cmp-sugg" class="cmp-sugg" hidden></ul></div>
+      <div id="cmp-semblables"></div>
       ${rapides.length ? `<div class="liste-liens" style="margin-top:8px">${rapides.map((p) => `<a href="#" data-ajout='${esc(JSON.stringify({ level: p.level, code: p.code, nom: p.nom }))}'>+ ${esc(p.nom)}</a>`).join('')}</div>` : ''}` : '<div class="source">Quatre territoires au maximum.</div>'}`) +
       `<div id="cmp-corps">${terr.length > 1 ? attente : '<div class="vide">Ajoutez au moins un territoire pour lancer la comparaison.</div>'}</div>`;
     const ajouter = (t) => { ecrireComparaison([...autres, t]); rendreOnglet(); };
     contenu.querySelectorAll('[data-ajout]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); ajouter(JSON.parse(a.dataset.ajout)); }));
+    if (terr.length < 4) api(`/api/plus/semblables/${S.level}/${encodeURIComponent(S.code)}`).then((l) => {
+      const el = $('#cmp-semblables'); l = l.filter((p) => !deja(p));
+      if (!el || jeton !== S.jeton || !l.length) return;
+      el.innerHTML = `<div class="liste-liens" style="margin-top:8px"><span class="muted">Territoires de taille comparable :</span> ${l.map((p) => `<a href="#" data-ajout='${esc(JSON.stringify({ level: p.level, code: p.code, nom: p.nom }))}' title="${n0(p.population)} habitants">+ ${esc(p.nom)}</a>`).join('')}</div>`;
+      el.querySelectorAll('[data-ajout]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); ajouter(JSON.parse(a.dataset.ajout)); }));
+    }).catch(() => {});
     contenu.querySelectorAll('[data-suppr]').forEach((b) => b.addEventListener('click', () => { autres.splice(+b.dataset.suppr, 1); ecrireComparaison(autres); rendreOnglet(); }));
     const cq = $('#cmp-q'), cs = $('#cmp-sugg');
     if (cq) {
@@ -1108,21 +1158,38 @@
     if (d.sante.length) {
       h += bloc('Accès aux soins', `<table class="simple"><tr><th>Profession</th><th class="num">Territoire</th><th class="num">France</th></tr>
         ${d.sante.map((s) => `<tr><td>${esc(s.nom)}<br><small class="muted">${esc(s.unite)}</small></td><td class="num"><b>${dec(s.valeur, s.dec)}</b></td><td class="num">${dec(s.france, s.dec)}</td></tr>`).join('')}</table>
-        <div class="source">Accessibilité potentielle localisée, DREES, 2024 : offre accessible depuis chaque commune, compte tenu de la distance et de l'âge de la population. En dessous de 2,5 consultations par an, une commune est considérée comme sous-dotée en médecins généralistes.</div>`);
+        <div class="source">Accessibilité potentielle localisée, DREES, ${esc(d.millesimes.apl || '')} : offre accessible depuis chaque commune, compte tenu de la distance et de l'âge de la population. En dessous de 2,5 consultations par an, une commune est considérée comme sous-dotée en médecins généralistes.</div>`);
     }
     h += d.equipements.map((g) => bloc(esc(g.titre), `<table class="simple"><tr><th></th><th class="num">Nombre</th><th class="num">pour 10 000 hab.</th><th class="num">France</th></tr>
       ${g.items.map((i) => `<tr class="${i.n ? '' : 'absent'}"><td>${esc(i.nom)}</td><td class="num"><b>${n0(i.n)}</b></td><td class="num">${i.n ? dec(i.taux) : '—'}</td><td class="num muted">${dec(i.france)}</td></tr>`).join('')}</table>`)).join('');
-    h += '<div class="source" style="margin:-4px 0 12px">Source : INSEE, base permanente des équipements 2025.</div>';
+    h += `<div class="source" style="margin:-4px 0 12px">Source : INSEE, base permanente des équipements ${esc(d.millesimes.bpe || '')}.</div>`;
+    const ed = d.education;
+    if (ed && ed.etabs.length) {
+      const NIV = { ecole: 'Écoles', college: 'Collèges', lycee: 'Lycées' }, TYP = { Ecole: 'Écoles', 'Collège': 'Collèges', 'Lycée': 'Lycées' };
+      h += bloc('Éducation', `<table class="simple"><tr><th></th><th class="num">Établissements</th><th class="num">dont privés</th><th class="num">Éducation prioritaire</th></tr>
+          ${ed.etabs.map((e) => `<tr><td>${TYP[e.type] || esc(e.type)}</td><td class="num"><b>${n0(e.n)}</b></td><td class="num">${n0(e.prive)}</td><td class="num">${e.rep ? n0(e.rep) : '—'}</td></tr>`).join('')}</table>
+        ${ed.ips.length ? `<table class="simple" style="margin-top:10px"><tr><th>Indice de position sociale</th><th class="num">Moyenne</th><th class="num">Du plus bas au plus haut</th><th class="num">France</th></tr>
+          ${ed.ips.map((i) => `<tr ${i.niveau === 'ecole' && carto ? 'class="clic" data-plus="ips" title="Afficher sur la carte"' : ''}><td>${NIV[i.niveau]}</td><td class="num"><b class="${i.valeur < i.france - 8 ? 'haut' : i.valeur > i.france + 8 ? 'bas' : ''}">${dec(i.valeur)}</b></td><td class="num muted">${i.n > 1 ? `${dec(i.min)} – ${dec(i.max)}` : '—'}</td><td class="num muted">${dec(i.france)}</td></tr>`).join('')}</table>` : ''}
+        ${ed.secondaire.length ? replie(`Voir les ${ed.secondaire.length} collèges et lycées`, `<table class="simple">${ed.secondaire.map((e) => `<tr><td>${esc(e.nom)}<br><small class="muted">${[e.statut, e.rep, S.level !== 'com' && e.commune].filter(Boolean).map(esc).join(' · ')}</small></td><td class="num">${e.ips != null ? 'IPS ' + dec(e.ips) : ''}</td></tr>`).join('')}</table>`) : ''}
+        <div class="source">Source : ministère de l'Éducation nationale, annuaire des établissements et indices de position sociale (${esc(d.millesimes.ips || '')}). L'indice résume le milieu social des élèves : plus il est bas, plus le public est défavorisé. Moyenne simple des établissements, sans pondération par les effectifs.</div>`, caseLieu('etabs', 'Voir sur la carte'));
+    }
+    if (d.logement_social.taux != null || d.gares.n) {
+      h += bloc('Logement social et gares', `<div class="indics">
+          ${d.logement_social.taux != null ? `<div class="indic ${carto ? 'clic' : ''}" ${carto ? 'data-plus="hlm" title="Afficher sur la carte"' : ''}><b>${pc(d.logement_social.taux)}</b><span>de logements sociaux</span><small>France ${pc(d.logement_social.france)}</small></div>` : ''}
+          <div class="indic"><b>${n0(d.gares.n)}</b><span>gare${d.gares.n > 1 ? 's' : ''} de voyageurs</span>${d.gares.n ? `<small>${caseLieu('gares', 'Voir sur la carte')}</small>` : ''}</div></div>
+        ${d.gares.liste.length ? `<table class="simple" style="margin-top:8px"><tr><th>Gare</th><th class="num">Voyageurs par an</th></tr>${d.gares.liste.slice(0, 8).map((g) => `<tr><td>${esc(g.nom)}${g.segment ? ` <small class="muted">${esc(g.segment)}</small>` : ''}</td><td class="num">${g.voyageurs != null ? n0(g.voyageurs) : '—'}</td></tr>`).join('')}</table>` : ''}
+        <div class="source">Sources : Caisse des Dépôts d'après le répertoire des logements sociaux ; SNCF, fréquentation ${esc(d.millesimes.gares || '')}.</div>`);
+    }
     if (d.france_services.liste.length) {
       h += bloc(`France services <small class="muted">${n0(d.france_services.n)}</small>`, d.france_services.liste.map((f) => `<div class="ent"><b>${esc(f.nom)}</b>
         <small>${[f.adresse, f.cp, f.commune].filter(Boolean).map(esc).join(' ')}</small>
         <small>${[f.format, f.tel].filter(Boolean).map(esc).join(' · ')}</small></div>`).join('') +
-        '<div class="source">Source : ANCT, liste des structures labellisées France services, novembre 2026.</div>', caseLieu('fs', 'Voir sur la carte'));
+        `<div class="source">Source : ANCT, liste des structures labellisées France services, ${esc(d.millesimes.fs || '')}.</div>`, caseLieu('fs', 'Voir sur la carte'));
     }
     if (d.culture.length) {
       h += bloc('Culture et patrimoine', `<div class="puces">${d.culture.map((c) => `<span><b>${n0(c.n)}</b> ${esc(c.type.toLowerCase())}${c.n > 1 && !/s$/.test(c.type) ? 's' : ''}</span>`).join('')}</div>` +
         (d.lieux.length ? replie(`Voir les ${d.lieux.length} lieux culturels`, d.lieux.map((l) => `<div class="ent"><b>${esc(l.nom)}</b><small>${[l.type, l.label, S.level !== 'com' && l.commune].filter(Boolean).map(esc).join(' · ')}</small></div>`).join('')) : '') +
-        '<div class="source">Source : ministère de la Culture, base des lieux et équipements culturels (Basilic), 2026.</div>', caseLieu('culture', 'Voir sur la carte'));
+        '<div class="source">Source : ministère de la Culture, base des lieux et équipements culturels (Basilic).</div>', caseLieu('culture', 'Voir sur la carte'));
     }
     if (d.qpv.length) {
       h += bloc(`Quartiers prioritaires <small class="muted">${n0(d.qpv_n)}</small>`, `<table class="simple">${d.qpv.map((v) => `<tr><td>${esc(v.nom)}</td><td class="muted">${S.level !== 'com' ? esc(v.commune || '') : esc(v.code)}</td></tr>`).join('')}</table>
@@ -1156,7 +1223,7 @@
         ${c.risques.map((r) => `<tr><td>${esc(r.risque)}</td><td class="num">${n0(r.n)}</td><td class="num">${dateFr(r.dernier)}</td></tr>`).join('')}</table>
       ${c.decennies.length > 1 ? '<div style="height:150px;margin-top:10px"><canvas id="g-catnat"></canvas></div>' : ''}
       ${c.recents.length ? replie('Voir les derniers arrêtés', `<table class="simple">${c.recents.map((r) => `<tr><td>${esc(r.risque)}</td><td class="num">${dateFr(r.debut)}${r.fin && r.fin !== r.debut ? ' → ' + dateFr(r.fin) : ''}</td></tr>`).join('')}</table>`) : ''}
-      <div class="source">Source : base GASPAR (Géorisques), arrêtés de reconnaissance de l'état de catastrophe naturelle, novembre 2026. Une reconnaissance = un épisode dans une commune.</div>`
+      <div class="source">Source : base GASPAR (Géorisques), arrêtés de reconnaissance de l'état de catastrophe naturelle. Une reconnaissance = un épisode dans une commune.</div>`
       : '<div class="vide">Aucun arrêté de catastrophe naturelle recensé.</div>');
     const p = d.pprn;
     h += bloc('Plans de prévention des risques naturels', p.plans.length ? `<div class="muted" style="margin-bottom:6px">${S.level === 'com' ? `${p.plans.length} plan${p.plans.length > 1 ? 's' : ''} opposable${p.plans.length > 1 ? 's' : ''}` : `${n0(p.communes)} communes couvertes par un plan opposable`}</div>
@@ -1268,7 +1335,7 @@
     const metricAvant = S.metric;
     if (S.metricAuto) S.metric = tab === 'elections' ? 'gagnant' : 'aucun';
     if (!nouveau) {
-      $('#tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('actif', b.dataset.t === tab));
+      rendreOnglets();
       if (S.metric !== metricAvant) { rendreSelecteurs(); majCarte(); }
       return rendreOnglet();
     }
@@ -1296,6 +1363,15 @@
   window.addEventListener('hashchange', route);
   api('/api/plus/indicateurs').then((l) => { S.indicPlus = l; if (S.info) rendreSelecteurs(); }).catch(() => {});
   api('/api/insee/indicateurs').then((l) => { S.indicateurs = l; if (S.info) rendreSelecteurs(); }).catch(() => {});
-  api('/api/meta').then((m) => { $('#meta').textContent = `Données mises à jour le ${dateFr(m.base)}`; }).catch(() => {});
+  Promise.all([api('/api/meta').catch(() => null), api('/api/plus/sources').catch(() => [])]).then(([m, src]) => {
+    const meta = $('#meta');
+    meta.innerHTML = `<button type="button" id="btn-sources">Sources et dates</button>`;
+    const lignes = [['Résultats électoraux, élus, INSEE (recensement)', "Ministère de l'Intérieur, INSEE", m ? 'base du ' + dateFr(m.base) : ''], ...src.map((s) => [s.nom, s.producteur, s.millesime.replace(/(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1')])];
+    const pop = document.createElement('div'); pop.id = 'sources-pop'; pop.hidden = true;
+    pop.innerHTML = `<h4>Sources et millésimes</h4><table class="simple">${lignes.map(([n, p, d]) => `<tr><td>${esc(n)}<br><small class="muted">${esc(p)}</small></td><td class="num">${esc(d)}</td></tr>`).join('')}</table>`;
+    document.body.appendChild(pop);
+    $('#btn-sources').addEventListener('click', (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; });
+    document.addEventListener('click', (e) => { if (!e.target.closest('#sources-pop')) pop.hidden = true; });
+  });
   route();
 })();

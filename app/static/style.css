@@ -256,3 +256,47 @@ details.replie summary { cursor: pointer; color: var(--accent); font-size: 13px;
 .pastille-c { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); }
 .pastille-c.carre { border-radius: 2px; opacity: .7; }
 .bloc h3 .check.mini { text-transform: none; letter-spacing: 0; }
+
+/* Familles d'onglets et rubriques */
+#tabs { flex-wrap: nowrap; }
+#tabs button { padding: 8px 9px; font-size: 13.5px; }
+#sous-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 12px; }
+#sous-tabs button { border: 1px solid var(--trait); background: #fff; border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 12.5px; color: var(--doux); cursor: pointer; }
+#sous-tabs button.actif { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Faits saillants */
+.saillants { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.saillant { display: flex; gap: 8px; border: 1px solid var(--trait); border-radius: 10px; padding: 9px 10px; }
+.saillant.clic { cursor: pointer; }
+.saillant.clic:hover { border-color: var(--accent); background: var(--accent-doux); }
+.saillant .fleche { font-size: 11px; margin-top: 3px; }
+.saillant .fleche.haut { color: #b45309; } .saillant .fleche.bas { color: #0e7490; }
+.saillant b { display: block; font-size: 12.5px; font-weight: 600; line-height: 1.25; }
+.saillant span { display: block; font-size: 13px; margin-top: 2px; }
+.saillant span em { font-style: normal; color: var(--doux); font-size: 11.5px; }
+.saillant small { display: block; font-size: 11.5px; color: var(--doux); }
+/* Sources */
+#meta button { border: 0; background: none; font: inherit; font-size: 12px; color: var(--doux); cursor: pointer; text-decoration: underline dotted; }
+#sources-pop { position: fixed; top: 54px; right: 14px; z-index: 30; width: 400px; max-width: calc(100vw - 20px); max-height: 70vh; overflow: auto; background: #fff;
+  border: 1px solid var(--trait); border-radius: var(--rayon); box-shadow: 0 12px 32px rgba(20,25,50,.18); padding: 12px 14px; }
+#sources-pop h4 { margin: 0 0 6px; font-size: 13px; }
+/* Téléphone */
+@media (max-width: 900px) {
+  #meta { display: block; }
+}
+@media (max-width: 640px) {
+  header { flex-wrap: wrap; gap: 8px 10px; padding: 8px 10px; }
+  .logo { font-size: 0; gap: 0; }
+  .search { order: 5; flex: 1 0 100%; max-width: none; }
+  header .btn { padding: 6px 10px; font-size: 12.5px; }
+  #meta { margin-left: auto; }
+  #carte-zone { height: 38vh; }
+  #panel { padding: 12px 12px 40px; }
+  .map-ctrl.barre-carte { right: 10px; max-width: calc(100% - 20px); }
+  .map-ctrl.barre-carte select { max-width: 46vw; }
+  #calques { top: auto; bottom: 34px; right: 10px; }
+  #calques-corps { max-height: 26vh; overflow: auto; }
+  #legende { display: none; }
+  .saillants, .indics { grid-template-columns: 1fr; }
+  #tabs { overflow-x: auto; }
+  table.simple { font-size: 12.5px; }
+}

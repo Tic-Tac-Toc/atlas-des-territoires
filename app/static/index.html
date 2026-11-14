@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <meta name="theme-color" content="#1f2d5c">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="/static/style.css?v=9">
+  <link rel="stylesheet" href="/static/style.css?v=11">
 </head>
 <body>
   <header>
@@ -20,6 +20,7 @@
     </div>
     <a id="btn-comparer" class="btn" href="#/fr/fr/comparer" title="Comparer ce territoire avec d'autres">Comparer</a>
     <a id="btn-fiche" class="btn" target="_blank" rel="noopener" title="Fiche imprimable du territoire affiché">Fiche PDF</a>
+    <a id="btn-note" class="btn" target="_blank" rel="noopener" title="Note de déplacement : l'essentiel avant une visite">Note</a>
     <span id="meta" class="muted"></span>
   </header>
   <main>
@@ -28,6 +29,7 @@
       <div id="titre"></div>
       <div id="kpis"></div>
       <div id="tabs" role="tablist"></div>
+      <div id="sous-tabs" hidden></div>
       <div id="contenu"></div>
     </aside>
     <section id="carte-zone">
@@ -57,6 +59,8 @@
           <div class="groupe">Lieux et quartiers</div>
           <label class="check"><input type="checkbox" data-lieu="fs"><i class="pastille-c" style="background:#1971c2"></i> France services</label>
           <label class="check"><input type="checkbox" data-lieu="culture"><i class="pastille-c" style="background:#7048e8"></i> Lieux culturels</label>
+          <label class="check"><input type="checkbox" data-lieu="etabs"><i class="pastille-c" style="background:#e67700"></i> Collèges et lycées</label>
+          <label class="check"><input type="checkbox" data-lieu="gares"><i class="pastille-c" style="background:#161a26"></i> Gares</label>
           <label class="check"><input type="checkbox" data-lieu="qpv"><i class="pastille-c carre" style="background:#c2255c"></i> Quartiers prioritaires</label>
           <div class="groupe">Programmes de l'ANCT</div>
           <div id="liste-programmes"></div>
@@ -71,6 +75,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
   <script src="https://unpkg.com/chart.js@4.4.1/dist/chart.umd.js"></script>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

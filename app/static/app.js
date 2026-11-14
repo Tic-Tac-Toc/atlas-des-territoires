@@ -757,7 +757,7 @@
     const cand = [];
     const inseeCarto = new Set(S.indicateurs.map((i) => i.cle)), plusCarto = new Set(S.indicPlus.map((i) => i.cle));
     if (insee && !insee.vide) insee.cles.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtVal(x, k.format), pct: k.format !== 'eur' && k.format !== 'nb', carte: inseeCarto.has(k.cle) ? 'insee:' + k.cle : null }));
-    if (syn) syn.indicateurs.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtSyn(x, k.format), pct: k.format === 'pct', carte: plusCarto.has(k.cle) ? 'plus:' + k.cle : null }));
+    if (syn) syn.indicateurs.filter((k) => k.cle !== 'hlm').forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtSyn(x, k.format), pct: k.format === 'pct', carte: plusCarto.has(k.cle) ? 'plus:' + k.cle : null }));
     return cand.filter((c) => c.v != null && c.f != null && c.f > 0 && c.v >= 0).map((c) => {
       const ratio = c.v / c.f, pts = c.v - c.f;
       // pour les pourcentages, un écart en points compte autant qu'un écart relatif (2 % contre 1 % n'est pas un fait marquant)

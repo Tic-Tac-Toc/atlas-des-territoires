@@ -259,7 +259,8 @@ details.replie summary { cursor: pointer; color: var(--accent); font-size: 13px;
 
 /* Familles d'onglets et rubriques */
 #tabs { flex-wrap: nowrap; }
-#tabs button { padding: 8px 9px; font-size: 13.5px; }
+#tabs { justify-content: space-between; }
+#tabs button { padding: 8px 5px; font-size: 13px; }
 #sous-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 12px; }
 #sous-tabs button { border: 1px solid var(--trait); background: #fff; border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 12.5px; color: var(--doux); cursor: pointer; }
 #sous-tabs button.actif { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -291,7 +292,8 @@ details.replie summary { cursor: pointer; color: var(--accent); font-size: 13px;
   #meta { margin-left: auto; }
   #carte-zone { height: 38vh; }
   #panel { padding: 12px 12px 40px; }
-  .map-ctrl.barre-carte { right: 10px; max-width: calc(100% - 20px); }
+  .map-ctrl.barre-carte { right: 52px; max-width: calc(100% - 62px); }
+  #tabs button { font-size: 12.5px; padding: 8px 4px; }
   .map-ctrl.barre-carte select { max-width: 46vw; }
   #calques { top: auto; bottom: 34px; right: 10px; }
   #calques-corps { max-height: 26vh; overflow: auto; }

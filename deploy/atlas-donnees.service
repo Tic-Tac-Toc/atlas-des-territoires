@@ -1,0 +1,19 @@
+[Unit]
+Description=Atlas des territoires : mise à jour mensuelle des données complémentaires
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=atlas
+Group=atlas
+WorkingDirectory=/opt/atlas
+Environment=ATLAS_MEMOIRE=800MB
+Environment=ATLAS_THREADS=2
+# Retélécharge le dernier millésime de chaque source et reconstruit data/plus.duckdb.
+# En cas d'échec, l'ancienne base reste en place et le service n'est pas redémarré.
+ExecStart=/opt/atlas/.venv/bin/python scripts/build_plus.py --maj
+ExecStartPost=+/bin/systemctl restart atlas
+MemoryMax=1200M
+Nice=10
+TimeoutStartSec=3h

@@ -167,6 +167,8 @@ def build():
     c.execute(f"set threads = {os.environ.get('ATLAS_THREADS', '4')}")
     (ROOT / "data" / "tmp").mkdir(exist_ok=True)
     c.execute(f"set temp_directory = '{ROOT / 'data' / 'tmp'}'")
+    (ROOT / "data" / "ext").mkdir(exist_ok=True)  # extensions DuckDB dans le projet (l'utilisateur de service n'a pas de dossier personnel inscriptible)
+    c.execute(f"set extension_directory = '{ROOT / 'data' / 'ext'}'")
     c.execute("install excel; load excel")
     R = str(RAW) + "/"
 
@@ -376,3 +378,5 @@ if __name__ == "__main__":
     if "--sans-telechargement" not in sys.argv:
         telecharger(forcer="--maj" in sys.argv)
     build()
+    if "--maj" in sys.argv and X.exists():
+        shutil.rmtree(X)  # les archives extraites (plusieurs Go) ne servent plus une fois la base écrite

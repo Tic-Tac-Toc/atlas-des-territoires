@@ -53,7 +53,7 @@
   const saillants = () => {
     const cand = [];
     if (insee && !insee.vide) insee.cles.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtVal(x, k.format), pct: k.format !== 'eur' && k.format !== 'nb' }));
-    if (syn) syn.indicateurs.forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtS(x, k.format), pct: k.format === 'pct' }));
+    if (syn) syn.indicateurs.filter((k) => k.cle !== 'hlm').forEach((k) => cand.push({ nom: k.nom, v: k.valeur, f: k.france, fmt: (x) => fmtS(x, k.format), pct: k.format === 'pct' }));
     return cand.filter((x) => x.v != null && x.f != null && x.f > 0 && x.v >= 0).map((x) => {
       const ratio = x.v / x.f, pts = x.v - x.f, l = Math.abs(Math.log(Math.max(ratio, 0.05)));
       const ecart = x.pct ? `${pts >= 0 ? '+' : '−'}${Math.abs(pts).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} pt`
@@ -127,7 +127,7 @@
       const lignes = [...d.projets.slice(0, 6).map((x) => [x.annee, x.dispositif, x.intitule, x.nom, x.subvention]), ...f.projets.slice(0, 3).map((x) => [x.annee, 'Fonds vert', x.intitule, x.nom, x.montant])];
       h += `<section><h2>Ce que l'État a financé récemment</h2>
         <div class="sous" style="color:var(--doux);margin-bottom:3px">${d.n ? `Dotations d'investissement : <b>${eur(d.total)}</b> pour ${n0(d.n)} projets` : ''}${d.n && f.n ? ' · ' : ''}${f.n ? `Fonds vert : <b>${eur(f.total)}</b> pour ${n0(f.n)} projets` : ''}</div>
-        <table>${lignes.map(([a, disp, titre, qui, m]) => `<tr><td style="white-space:nowrap;color:var(--doux)">${a} · ${esc(disp)}</td><td>${esc(court(titre, 95))}${level !== 'com' && qui ? ` <span style="color:var(--doux)">— ${esc(court(qui, 30))}</span>` : ''}</td><td class="num"><b>${eur(m)}</b></td></tr>`).join('')}</table></section>`;
+        <table>${lignes.map(([a, disp, titre, qui, m]) => `<tr><td style="white-space:nowrap;color:var(--doux)">${a} · ${esc(disp)}</td><td>${esc(court(titre || qui || '—', 95))}${level !== 'com' && qui ? ` <span style="color:var(--doux)">— ${esc(court(qui, 30))}</span>` : ''}</td><td class="num"><b>${eur(m)}</b></td></tr>`).join('')}</table></section>`;
     }
     if (services) {
       const s = services, l = [];

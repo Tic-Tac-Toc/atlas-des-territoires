@@ -80,5 +80,9 @@ Les contours des communes sont préparés à part (une fois, ou après un change
 fibre, lieux culturels, délinquance enregistrée, risques (GASPAR), dotations d'investissement, Fonds vert, quartiers
 prioritaires, listes PVD et CRTE actualisées, salaires, créations d'entreprises, hébergement touristique.
 Sans cette base, l'application fonctionne et les onglets Services, Sécurité et Aides indiquent qu'elle manque.
-Les adresses des fichiers sont datées : les mettre à jour dans `FICHIERS` pour un nouveau millésime.
+Le script retrouve seul le dernier millésime de chaque source (`--maj` pour tout retélécharger). Sur le serveur, un minuteur systemd le lance le 5 de chaque mois (`deploy/atlas-donnees.timer`).
 Déploiement : `sh scripts/deploy.sh --plus`.
+
+## Sauvegarde et restauration
+
+`sh scripts/sauvegarde.sh` rapatrie la configuration du serveur dans `sauvegardes/`. La marche à suivre pour remonter le service est dans `deploy/RESTAURATION.md`.

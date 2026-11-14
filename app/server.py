@@ -576,6 +576,31 @@ def _deputes(where, params):
     return rows
 
 
+_NUANCE_MAIRE = None
+
+
+def _etiqueter_maires(rows, com=None):
+    """Étiquette déduite : nuance de la liste arrivée en tête au tour décisif des municipales 2026 dans la commune.
+    Le fichier des élus ne donne pas d'étiquette ; les listes sans nuance officielle (petites communes) restent sans."""
+    global _NUANCE_MAIRE
+    if _NUANCE_MAIRE is None:
+        try:
+            _NUANCE_MAIRE = {r["com"]: r["nuance"] for r in q("""
+                with f as (select com, id_election, label, max(nuance) nuance, sum(voix) v from cand_com
+                           where id_election in ('2026_muni_t1', '2026_muni_t2') group by 1, 2, 3),
+                     d as (select com, max(id_election) e from f group by 1)
+                select f.com, arg_max(f.nuance, f.v) nuance from f join d on d.com = f.com and d.e = f.id_election
+                group by 1 having arg_max(f.nuance, f.v) is not null""")}
+        except Exception:
+            _NUANCE_MAIRE = {}
+    for r in rows:
+        n = _NUANCE_MAIRE.get(com or r.get("commune_code"))
+        if n:
+            r["nuance"], r["nuance_nom"], r["couleur"] = n, lib_nuance(n), nu.couleur(n)
+            r["nuance_source"] = "liste arrivée en tête aux municipales 2026"
+    return rows
+
+
 def _president(table, col, code, motif):
     return q1(f'select {E}, {FN} from {table} where "{col}" = ? and "Libellé de la fonction" = ?', [code, motif])
 
@@ -596,8 +621,8 @@ def api_elus(level, code):
         reg = d["reg"] if d else None
 
     if level == "com":
-        add("Maire", q(f'select {E}, "Date de début de la fonction" debut_fonction from rne_maires '
-                       'where "Code de la commune" = ?', [code]))
+        add("Maire", _etiqueter_maires(q(f'select {E}, "Date de début de la fonction" debut_fonction from rne_maires '
+                                         'where "Code de la commune" = ?', [code]), code))
         add("Député(s)", _deputes('"Code de la circonscription législative" in (select unnest(?))',
                                   [[c["code"] for c in i["circos"]]]))
     if level == "circo":
@@ -633,10 +658,10 @@ def api_elus(level, code):
         add("Conseillers départementaux", q(
             f'select {E}, {FN}, "Libellé du canton" canton from rne_cd where "Code du département" = ? '
             "order by (fonction is null), canton, nom", [code]))
-        add("Maires des 20 communes les plus peuplées", q(
+        add("Maires des 20 communes les plus peuplées", _etiqueter_maires(q(
             f'select {E}, m."Libellé de la commune" commune, c.code commune_code, c.population from rne_maires m '
             'join communes c on c.code = m."Code de la commune" where c.dep = ? '
-            "order by c.population desc nulls last limit 20", [code]))
+            "order by c.population desc nulls last limit 20", [code])))
     if level == "reg":
         add("Conseillers régionaux", q(
             f'select {E}, {FN}, "Libellé de la section départementale" section from rne_cr '
@@ -651,15 +676,15 @@ def api_elus(level, code):
             'where "N° SIREN" = ? and "Libellé de la fonction" is not null '
             "order by (fonction not ilike 'Président%'), "
             "try_cast(regexp_extract(fonction, '^(\\d+)', 1) as int) nulls last, nom", [code]))
-        add("Maires des communes membres", q(
+        add("Maires des communes membres", _etiqueter_maires(q(
             f'select {E}, m."Libellé de la commune" commune, c.code commune_code, c.population from rne_maires m '
             'join communes c on c.code = m."Code de la commune" where c.epci = ? '
-            "order by c.population desc nulls last", [code]))
+            "order by c.population desc nulls last", [code])))
     if level == "circo":
-        add("Maires des principales communes", q(
+        add("Maires des principales communes", _etiqueter_maires(q(
             f'select {E}, m."Libellé de la commune" commune, c.code commune_code, c.population from rne_maires m '
             'join communes c on c.code = m."Code de la commune" join com_circo k on k.com = c.code '
-            "where k.circo = ? order by c.population desc nulls last limit 20", [code]))
+            "where k.circo = ? order by c.population desc nulls last limit 20", [code])))
     if level == "fr":
         add("Présidents de conseils régionaux", q(
             f'select {E}, "Libellé de la région" region from rne_cr where "Libellé de la fonction" = '

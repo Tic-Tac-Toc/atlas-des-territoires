@@ -730,7 +730,7 @@
       .filter(Boolean).join(' · ');
     const commune = e.commune ? (e.commune_code ? `<a href="${lien('com', e.commune_code)}">${esc(e.commune)}</a>` : esc(e.commune)) : '';
     return `<div class="elu"><div class="qui"><b>${esc(nomPropre(e.prenom, e.nom))}</b>
-      ${e.nuance ? `<span class="tag" style="background:${e.couleur}" title="${esc(e.nuance_nom)} (nuance aux législatives 2024)">${esc(e.nuance)}</span>` : ''}
+      ${e.nuance ? `<span class="tag" style="background:${e.couleur}" title="${esc(e.nuance_nom)} (${esc(e.nuance_source || 'nuance aux législatives 2024')})">${esc(e.nuance)}</span>` : ''}
       <small>${[commune, esc(detail)].filter(Boolean).join(' · ')}</small>
       ${e.csp ? `<small>${esc(e.csp)}${e.naissance ? ` · né${e.sexe === 'F' ? 'e' : ''} en ${esc(e.naissance.slice(0, 4))}` : ''}</small>` : ''}</div>
       <div class="cote">${e.debut ? 'depuis ' + esc(dateFr(e.debut_fonction || e.debut).slice(3)) : ''}${e.population ? `<br>${n0(e.population)} hab.` : ''}</div></div>`;

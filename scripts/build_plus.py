@@ -6,11 +6,18 @@ risques (GASPAR), aides de l'État (dotations d'investissement, Fonds vert), zon
 et compléments INSEE (salaires, créations d'entreprises, hébergement touristique).
 
 Base séparée de atlas.duckdb, attachée en lecture seule par l'application : on peut la reconstruire
-sans toucher à la base principale.   Usage : python scripts/build_plus.py [--sans-telechargement]
+sans toucher à la base principale.
+
+Usage : python scripts/build_plus.py                         télécharge ce qui manque, puis construit
+        python scripts/build_plus.py --maj                   retélécharge tout (dernier millésime de chaque source)
+        python scripts/build_plus.py --sans-telechargement   reconstruit à partir des fichiers déjà présents
 """
+import datetime
 import glob
 import json
 import os
+import re
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -22,57 +29,105 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw" / "plus"
 X = RAW / "x"
 OUT = ROOT / "data" / "plus.duckdb"
-S = "https://static.data.gouv.fr/resources"
 DREES = "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/530_l-accessibilite-potentielle-localisee-apl/attachments"
-DOT = S + "/projets-finances-par-les-dotations-de-soutien-a-linvestissement-des-collectivites-territoriales"
-FV = S + "/fonds-vert-liste-des-projets-subventionnes"
-MELODI = "https://api.insee.fr/melodi/file"
+EDUC = "https://data.education.gouv.fr/api/explore/v2.1/catalog/datasets"
+SNCF = "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets"
+UA = {"User-Agent": "atlas-territoires/1.0"}
 
+# Chaque fichier est décrit par : une adresse stable ; ("dg", id du jeu data.gouv, motif) pour prendre la ressource la
+# plus récente dont l'adresse correspond au motif ; ("dgn", id, motif avec l'année, préfixe) pour un fichier par année ;
+# ("insee", jeu Melodi) pour le dernier millésime publié. Un nouveau millésime est donc pris sans modifier le script.
 FICHIERS = {
-    "fs.csv": S + "/liste-des-structures-labellisees-france-services/20261114-190004/liste-fs-20261114.csv",
-    "delinquance.parquet": S + "/bases-statistiques-communale-departementale-et-regionale-de-la-delinquance-enregistree-par-la-police-et-la-gendarmerie-nationales/20260709-120017/donnee-comm-data.gouv-parquet-2025-geographie2026-produit-le2026-06-25.parquet",
+    "fs.csv": ("dg", "62503e25bc0f6370f4a651ce", r"/liste-fs-\d{8}\.csv$"),
+    "delinquance.parquet": ("dg", "621df2954fa5a3b5a023e23c", r"donnee-comm.*\.parquet$"),
     "apl_mg.xlsx": DREES + "/indicateur_d_apl_aux_medecins_generalistes_xlsx",
     "apl_inf.xlsx": DREES + "/indicateur_d_apl_aux_infirmiers_xlsx",
     "apl_sf.xlsx": DREES + "/indicateur_d_apl_aux_sages_femmes_xlsx",
     "apl_kine.xlsx": DREES + "/indicateur_d_apl_aux_kinesitherapeutes_xlsx",
     "apl_dent.xlsx": DREES + "/indicateur_d_apl_aux_chirurgiens_dentistes_xlsx",
-    "basilic.csv": S + "/base-des-lieux-et-equipements-culturels-basilic/20260218-084338/base-des-lieux-et-des-equipements-culturels.csv",
-    "fibre.csv": S + "/indicateur-france-tres-haut-debit-etat-des-deploiements-de-la-fibre-optique-et-decommissionnement-du-cuivre/20260924-160110/indicateur-france-tres-haut-debit-ftth-cu.csv",
-    "dot2025.csv": DOT + "/20260724-142021/dgcl-liste-projets-dotations-investissement-local-2025.csv",
-    "dot2024.csv": DOT + "/20250721-173636/dgcl-liste-projets-dotations-investissement-local-2024.csv",
-    "dot2023.csv": DOT + "/20240625-090908/dgcl-liste-projets-dotations-investissement-local-2023.csv",
-    "dot2022.csv": DOT + "/20240625-091205/dgcl-liste-projets-dotations-investissement-local-2022.csv",
-    "dot2021.csv": DOT + "/20240625-091143/dgcl-liste-projets-dotations-investissement-local-2021.csv",
-    "dot2020.csv": DOT + "/20240625-091129/dgcl-liste-projets-dotations-investissement-local-2020.csv",
-    "fv2025.csv": FV + "/20260622-085623/fonds-vert-2025-export.csv",
-    "fv2024.csv": FV + "/20250731-095516/fonds-vert-2024-export.csv",
-    "fv2023.csv": FV + "-en-2023/20240731-110636/fonds-vert-2023-export.csv",
-    "qpv.zip": S + "/quartiers-prioritaires-de-la-politique-de-la-ville-qpv/20260115-204323/qpv-2024-geojson.zip",
-    "pvd.csv": S + "/programme-petites-villes-de-demain/20260819-140115/liste-pvd-com2026-20260819.csv",
-    "crte.csv": S + "/contrat-de-relance-et-de-transition-ecologique/20250924-161907/liste-crte-com2025-20250717.csv",
+    "basilic.csv": ("dg", "61777ddaa9101d073e5506cd", r"base-des-lieux-et-des-equipements-culturels\.csv$"),
+    "fibre.csv": ("dg", "691dba38a5d5e13a5f63418f", r"indicateur-france-tres-haut-debit.*\.csv$"),
+    "dot": ("dgn", "6176785207139a929a2776fe", r"investissement-local-(20[2-9]\d)\.csv$", "dot"),
+    "fv": ("dgn", "66a215a463a9da4fb801b8cf", r"/fonds-vert-(20\d\d)-export\.csv$", "fv"),
+    "qpv.zip": ("dg", "5a561801c751df42d7fca9b6", r"qpv-\d{4}-geojson\.zip$"),
+    "pvd.csv": ("dg", "5fc1259b703620ed60a49d97", r"liste-pvd-com.*\.csv$"),
+    "crte.csv": ("dg", "60799532757dbdef335c00c5", r"liste-crte-com.*\.csv$"),
     "gaspar.zip": "http://files.georisques.fr/GASPAR/gaspar.zip",
-    "DS_BPE_2025.zip": MELODI + "/DS_BPE/DS_BPE_2025_CSV_FR",
-    "DS_BTS_SAL_EQTP_SEX_PCS_2024.zip": MELODI + "/DS_BTS_SAL_EQTP_SEX_PCS/DS_BTS_SAL_EQTP_SEX_PCS_2024_CSV_FR",
-    "DS_TOUR_CAP_2026.zip": MELODI + "/DS_TOUR_CAP/DS_TOUR_CAP_2026_CSV_FR",
-    "DS_SIDE_CREA_COM_2025.zip": MELODI + "/DS_SIDE_CREA_COM/DS_SIDE_CREA_COM_2025_CSV_FR",
+    "bpe.zip": ("insee", "DS_BPE"),
+    "salaires.zip": ("insee", "DS_BTS_SAL_EQTP_SEX_PCS"),
+    "tourisme.zip": ("insee", "DS_TOUR_CAP"),
+    "creations.zip": ("insee", "DS_SIDE_CREA_COM"),
+    "annuaire.csv": EDUC + "/fr-en-annuaire-education/exports/csv?use_labels=false",
+    "ips_ecoles.csv": EDUC + "/fr-en-ips-ecoles-ap2022/exports/csv?use_labels=false",
+    "ips_colleges.csv": EDUC + "/fr-en-ips-colleges-ap2023/exports/csv?use_labels=false",
+    "ips_lycees.csv": EDUC + "/fr-en-ips-lycees-ap2023/exports/csv?use_labels=false",
+    "hlm.csv": "https://opendata.caissedesdepots.fr/api/explore/v2.1/catalog/datasets/logements-sociaux-dans-les-communes/exports/csv?use_labels=false",
+    "gares_freq.csv": SNCF + "/frequentation-gares/exports/csv?use_labels=false",
+    "gares.csv": SNCF + "/gares-de-voyageurs/exports/csv?use_labels=false",
 }
 NIVEAUX = "('COM', 'EPCI', 'DEP', 'REG', 'FRANCE')"
+INFOS = {}  # nom de fichier -> précisions sur la version téléchargée (année, date de mise à jour)
 
 
-def telecharger():
+def resoudre(nom, spec):
+    """Renvoie la liste [(fichier local, adresse)] à télécharger pour une entrée de FICHIERS."""
+    if isinstance(spec, str):
+        return [(nom, spec)]
+    if spec[0] == "insee":
+        an = datetime.date.today().year + 1
+        for annee in range(an, an - 5, -1):
+            url = f"https://api.insee.fr/melodi/file/{spec[1]}/{spec[1]}_{annee}_CSV_FR"
+            r = requests.get(url, stream=True, timeout=120, headers=UA)
+            ok = r.status_code == 200 and int(r.headers.get("content-length") or 1e6) > 10000
+            r.close()
+            if ok:
+                INFOS[nom] = {"annee": annee}
+                return [(nom, url)]
+        raise RuntimeError(f"Aucun millésime trouvé pour {spec[1]}")
+    res = requests.get(f"https://www.data.gouv.fr/api/1/datasets/{spec[1]}/", timeout=120, headers=UA).json()["resources"]
+    res = sorted((r for r in res if re.search(spec[2], r["url"])), key=lambda r: r.get("last_modified") or "", reverse=True)
+    if not res:
+        raise RuntimeError(f"Aucune ressource ne correspond à {spec[2]} dans le jeu {spec[1]}")
+    if spec[0] == "dg":
+        INFOS[nom] = {"maj": (res[0].get("last_modified") or "")[:10]}
+        return [(nom, res[0]["url"])]
+    vus, out = set(), []
+    for r in res:  # un fichier par année, la version la plus récente de chacune
+        annee = re.search(spec[2], r["url"]).group(1)
+        if annee not in vus:
+            vus.add(annee)
+            out.append((f"{spec[3]}{annee}.csv", r["url"]))
+    return out
+
+
+def telecharger(forcer=False):
     RAW.mkdir(parents=True, exist_ok=True)
-    for nom, url in FICHIERS.items():
-        dest = RAW / nom
-        if dest.exists() and dest.stat().st_size > 1000:
+    for nom, spec in FICHIERS.items():
+        try:
+            cibles = resoudre(nom, spec)
+        except Exception as e:
+            print(f"  ! {nom} : adresse non résolue ({e}) — fichier déjà présent conservé", flush=True)
             continue
-        print("  téléchargement", nom, flush=True)
-        with requests.get(url, stream=True, timeout=1800, headers={"User-Agent": "atlas-territoires/1.0"}) as r:
-            r.raise_for_status()
-            tmp = dest.with_suffix(dest.suffix + ".part")
-            with open(tmp, "wb") as f:
-                for bloc in r.iter_content(1 << 20):
-                    f.write(bloc)
-            tmp.rename(dest)
+        for fichier, url in cibles:
+            dest = RAW / fichier
+            if dest.exists() and dest.stat().st_size > 1000 and not forcer:
+                continue
+            print("  téléchargement", fichier, flush=True)
+            try:
+                with requests.get(url, stream=True, timeout=1800, headers=UA) as r:
+                    r.raise_for_status()
+                    tmp = dest.with_suffix(dest.suffix + ".part")
+                    with open(tmp, "wb") as f:
+                        for bloc in r.iter_content(1 << 20):
+                            f.write(bloc)
+                    if tmp.stat().st_size < 1000:
+                        raise RuntimeError("fichier vide")
+                    tmp.replace(dest)
+                    if fichier.endswith(".zip") and (X / fichier[:-4]).exists():
+                        shutil.rmtree(X / fichier[:-4])  # l'archive a changé : on réextraira
+            except Exception as e:  # une source en panne ne bloque pas la mise à jour des autres
+                print(f"  ! {fichier} : échec ({e}) — version précédente conservée", flush=True)
+    (RAW / "infos.json").write_text(json.dumps(INFOS))
 
 
 def extraire(nom):
@@ -134,8 +189,13 @@ def build():
         from '{R}delinquance.parquet'""")
 
     # ---- Accessibilité potentielle localisée (DREES)
+    def feuille(f):
+        with zipfile.ZipFile(RAW / f"{f}.xlsx") as z:
+            return sorted(re.findall(r'<sheet [^>]*name="(APL \d{4})"', z.read("xl/workbook.xml").decode()))[-1]
+    annee_apl = feuille("apl_mg")[-4:]
+
     def apl(f, col_pop):
-        return (f"select A com, {num('C')} v, {num(col_pop)} p from read_xlsx('{R}{f}.xlsx', sheet='APL 2024', "
+        return (f"select A com, {num('C')} v, {num(col_pop)} p from read_xlsx('{R}{f}.xlsx', sheet='{feuille(f)}', "
                 f"all_varchar=true, header=false, range='A11:H40000', stop_at_empty=false) where A is not null")
     c.execute(f"""create table apl as
         select com, mg.v mg, mg.p pop_mg, i.v inf, i.p pop_inf, s.v sf, s.p pop_sf, k.v kine, k.p pop_kine, d.v dent, d.p pop_dent
@@ -212,33 +272,96 @@ def build():
                 c.execute(f"update pprn set {col} = ? where {col} = ?", [reparer(lib), lib])
 
     # ---- INSEE : équipements (BPE), salaires, hébergement touristique, créations d'entreprises
-    d = extraire("DS_BPE_2025")
+    d = extraire("bpe")
     etape("bpe", f"""create table bpe as
         select GEO_OBJECT niveau, GEO code, FACILITY_TYPE type, cast(OBS_VALUE as integer) n
         from read_csv_auto('{un(d / '*_data.csv')}', all_varchar=true)
         where GEO_OBJECT in {NIVEAUX} and FACILITY_TYPE <> '_T' and BPE_MEASURE = 'FACILITIES' and {num('OBS_VALUE')} > 0""")
     etape("bpe_types", f"""create table bpe_types as select distinct COD_MOD type, LIB_MOD nom
         from read_csv_auto('{un(d / '*_metadata.csv')}', all_varchar=true) where COD_VAR = 'FACILITY_TYPE' and COD_MOD <> '_T'""")
-    d = extraire("DS_BTS_SAL_EQTP_SEX_PCS_2024")
+    d = extraire("salaires")
     etape("salaires", f"""create table salaires as
         select GEO_OBJECT niveau, GEO code, SEX sexe, PCS_ESE pcs, cast(TIME_PERIOD as integer) annee, {num('OBS_VALUE')} v
         from read_csv_auto('{un(d / '*_data.csv')}', all_varchar=true)
         where GEO_OBJECT in {NIVEAUX} and {num('OBS_VALUE')} is not null
         qualify TIME_PERIOD = max(TIME_PERIOD) over ()""")
-    d = extraire("DS_TOUR_CAP_2026")
+    d = extraire("tourisme")
     etape("tourisme", f"""create table tourisme as
         select GEO_OBJECT niveau, GEO code, ACTIVITY activite, TOUR_MEASURE mesure, cast(TIME_PERIOD as integer) annee, {num('OBS_VALUE')} v
         from read_csv_auto('{un(d / '*_data.csv')}', all_varchar=true)
         where GEO_OBJECT in {NIVEAUX} and UNIT_LOC_RANKING = '_T' and L_STAY = '_T' and {num('OBS_VALUE')} > 0
         qualify TIME_PERIOD = max(TIME_PERIOD) over ()""")
-    d = extraire("DS_SIDE_CREA_COM_2025")
+    d = extraire("creations")
     etape("creations", f"""create table creations as
         select GEO_OBJECT niveau, GEO code, cast(TIME_PERIOD as integer) annee, ACTIVITY activite, LEGAL_FORM forme, cast(OBS_VALUE as integer) n
         from read_csv_auto('{un(d / '*_data.csv')}', all_varchar=true)
         where GEO_OBJECT in {NIVEAUX} and SIDE_MEASURE = 'BURE' and {num('OBS_VALUE')} > 0
-          and ((ACTIVITY = '_T' and LEGAL_FORM = '_T') or (TIME_PERIOD = '2025' and (ACTIVITY = '_T' or LEGAL_FORM = '_T')))""")
+          and (ACTIVITY = '_T' or LEGAL_FORM = '_T')
+        qualify (ACTIVITY = '_T' and LEGAL_FORM = '_T') or TIME_PERIOD = max(TIME_PERIOD) over ()""")
 
-    for t, cols in {"fs": "com", "delinq": "com", "apl": "com", "culture": "com", "fibre": "com", "dot": "com", "fv": "com",
+    # ---- Éducation : annuaire des établissements et indices de position sociale
+    etape("etabs", f"""create table etabs as
+        select code_commune com, identifiant_de_l_etablissement uai, nom_etablissement nom, type_etablissement type,
+               statut_public_prive statut, coalesce(appartenance_education_prioritaire, '') rep,
+               {num('longitude')} lon, {num('latitude')} lat
+        from read_csv_auto('{R}annuaire.csv', all_varchar=true, sample_size=-1)
+        where etat = 'OUVERT' and type_etablissement in ('Ecole', 'Collège', 'Lycée')""")
+
+    def ips(f, niveau, col):
+        return (f"select code_insee_de_la_commune com, uai, '{niveau}' niveau, secteur, {num(col)} ips, rentree_scolaire rentree "
+                f"from read_csv_auto('{R}{f}.csv', all_varchar=true, sample_size=-1) "
+                f"where {num(col)} is not null qualify rentree_scolaire = max(rentree_scolaire) over ()")
+    etape("ips", f"""create table ips as {ips('ips_ecoles', 'ecole', 'ips')} union all {ips('ips_colleges', 'college', 'ips')}
+        union all {ips('ips_lycees', 'lycee', 'ips_etab')}""")
+
+    # ---- Logement social (Caisse des Dépôts, d'après le RPLS) et gares de voyageurs (SNCF)
+    etape("hlm", f"""create table hlm as select code_commune com, {num('taux_de_logements_sociaux')} taux
+        from read_csv_auto('{R}hlm.csv', all_varchar=true, sample_size=-1, max_line_size=40000000)
+        where {num('taux_de_logements_sociaux')} is not null""")
+    col_voy = max(r[0] for r in c.execute(f"describe select * from read_csv_auto('{R}gares_freq.csv', all_varchar=true)").fetchall()
+                  if re.fullmatch(r"total_voyageurs_\d{4}", r[0]))
+    etape("gares", f"""create table gares as
+        select g.codeinsee com, g.nom, {num("split_part(g.position_geographique, ',', 2)")} lon,
+               {num("split_part(g.position_geographique, ',', 1)")} lat, f.segmentation_marketing segment, {num('f.' + col_voy)} voyageurs
+        from read_csv_auto('{R}gares.csv', all_varchar=true) g
+        left join read_csv_auto('{R}gares_freq.csv', all_varchar=true) f on contains(g.codes_uic, f.code_uic_complet)
+        where g.codeinsee is not null qualify row_number() over (partition by g.id order by voyageurs desc nulls last) = 1""")
+
+    # ---- Millésime de chaque source, affiché dans l'application
+    infos = json.loads((RAW / "infos.json").read_text()) if (RAW / "infos.json").exists() else {}
+
+    def an(sql):
+        return str(c.execute(sql).fetchone()[0])
+
+    def maj(f):
+        return (infos.get(f) or {}).get("maj") or datetime.date.fromtimestamp((RAW / f).stat().st_mtime).isoformat()
+    periode = lambda t: an(f"select min(annee) || '-' || max(annee) from {t}")  # noqa: E731
+    sources = [
+        ("fs", "Structures France services", "ANCT", "mise à jour du " + maj("fs.csv")),
+        ("delinq", "Délinquance enregistrée", "Ministère de l'Intérieur (SSMSI)", an("select max(annee) from delinq")),
+        ("apl", "Accessibilité potentielle localisée aux soins", "DREES", annee_apl),
+        ("culture", "Lieux et équipements culturels (Basilic)", "Ministère de la Culture", "mise à jour du " + maj("basilic.csv")),
+        ("fibre", "Déploiement de la fibre", "ANCT", an("select max(trimestre) from fibre")),
+        ("dot", "Dotations d'investissement de l'État", "DGCL", periode("dot")),
+        ("fv", "Fonds vert", "Ministère de la Transition écologique", periode("fv")),
+        ("qpv", "Quartiers prioritaires de la politique de la ville", "ANCT", "périmètres 2024"),
+        ("pvd", "Petites villes de demain", "ANCT", "mise à jour du " + maj("pvd.csv")),
+        ("crte", "Contrats de relance et de transition écologique", "ANCT", "mise à jour du " + maj("crte.csv")),
+        ("catnat", "Catastrophes naturelles et plans de prévention (GASPAR)", "Géorisques",
+         "jusqu'au " + an("select max(publication) from catnat")),
+        ("bpe", "Base permanente des équipements", "INSEE", str((infos.get("bpe.zip") or {}).get("annee", ""))),
+        ("salaires", "Salaires du secteur privé", "INSEE", an("select max(annee) from salaires")),
+        ("tourisme", "Capacités d'hébergement touristique", "INSEE", an("select max(annee) from tourisme")),
+        ("creations", "Créations d'entreprises", "INSEE", an("select max(annee) from creations")),
+        ("etabs", "Annuaire de l'éducation", "Éducation nationale", "extraction du " + maj("annuaire.csv")),
+        ("ips", "Indices de position sociale", "Éducation nationale", "rentrée " + an("select max(rentree) from ips where niveau = 'college'")),
+        ("hlm", "Taux de logements sociaux", "Caisse des Dépôts (RPLS)", "extraction du " + maj("hlm.csv")),
+        ("gares", "Gares et fréquentation", "SNCF", col_voy[-4:]),
+    ]
+    c.execute("create table sources (cle varchar, nom varchar, producteur varchar, millesime varchar)")
+    c.executemany("insert into sources values (?, ?, ?, ?)", sources)
+
+    for t, cols in {"etabs": "com", "ips": "com", "hlm": "com", "gares": "com", "fs": "com", "delinq": "com", "apl": "com", "culture": "com", "fibre": "com", "dot": "com", "fv": "com",
                     "qpv": "com", "catnat": "com", "pprn": "com", "bpe": "niveau, code", "salaires": "niveau, code",
                     "tourisme": "niveau, code", "creations": "niveau, code", "pvd": "com", "crte": "com"}.items():
         c.execute(f"create index ix_{t} on {t} ({cols})")
@@ -251,5 +374,5 @@ def build():
 
 if __name__ == "__main__":
     if "--sans-telechargement" not in sys.argv:
-        telecharger()
+        telecharger(forcer="--maj" in sys.argv)
     build()

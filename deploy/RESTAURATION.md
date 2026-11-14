@@ -18,3 +18,5 @@ Mise à jour des données : automatique le 5 de chaque mois (`systemctl list-tim
 journal : `journalctl -u atlas-donnees`). Lancement manuel : `systemctl start atlas-donnees`.
 La base principale (élections, élus, recensement) n'est pas dans cette mise à jour automatique : relancer
 `scripts/build_db.py` après un nouveau scrutin ou un nouveau millésime du recensement.
+
+Accès protégé par mot de passe : `ssh -t vigie 'sh /opt/atlas/deploy/proteger.sh'` (à relancer après une restauration ; `--retirer` pour enlever la protection).

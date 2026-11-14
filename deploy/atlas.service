@@ -1,0 +1,21 @@
+[Unit]
+Description=Atlas des territoires (carto.louiscaldas.fr)
+After=network.target
+
+[Service]
+User=atlas
+Group=atlas
+WorkingDirectory=/opt/atlas
+Environment=ATLAS_MEMOIRE=400MB
+Environment=ATLAS_THREADS=2
+ExecStart=/opt/atlas/.venv/bin/gunicorn -w 1 -k gthread --threads 8 --timeout 120 -b 127.0.0.1:8765 app.server:app
+Restart=on-failure
+RestartSec=3
+MemoryMax=750M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atlas des territoires</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/static/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <meta name="theme-color" content="#1f2d5c">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="/static/style.css?v=9">
+</head>
+<body>
+  <header>
+    <a class="logo" href="#/fr/fr"><img class="logo-mark" src="/static/logo.svg" alt="" width="26" height="26">Atlas des territoires</a>
+    <div class="search">
+      <input id="q" type="search" placeholder="Rechercher une commune, un département, une intercommunalité, un code postal…" autocomplete="off">
+      <ul id="suggestions" hidden></ul>
+    </div>
+    <a id="btn-comparer" class="btn" href="#/fr/fr/comparer" title="Comparer ce territoire avec d'autres">Comparer</a>
+    <a id="btn-fiche" class="btn" target="_blank" rel="noopener" title="Fiche imprimable du territoire affiché">Fiche PDF</a>
+    <span id="meta" class="muted"></span>
+  </header>
+  <main>
+    <aside id="panel">
+      <nav id="fil"></nav>
+      <div id="titre"></div>
+      <div id="kpis"></div>
+      <div id="tabs" role="tablist"></div>
+      <div id="contenu"></div>
+    </aside>
+    <section id="carte-zone">
+      <div id="map"></div>
+      <button id="btn-panneau" type="button" title="Masquer ou afficher le panneau" aria-label="Masquer ou afficher le panneau">‹</button>
+      <div class="map-ctrl barre-carte">
+        <span class="barre-titre">Carte</span>
+        <select id="sel-metric" title="Donnée affichée sur la carte"></select>
+        <select id="sel-election" title="Scrutin" hidden></select>
+        <select id="sel-decoupage" title="Découpage de la carte" hidden></select>
+      </div>
+      <div class="map-ctrl" id="calques">
+        <button id="btn-calques" type="button" aria-expanded="false">Calques</button>
+        <div id="calques-corps" hidden>
+          <div class="groupe">Repères</div>
+          <label class="check"><input type="checkbox" id="chk-villes" checked> Villes principales</label>
+          <label class="check"><input type="checkbox" id="chk-circos"> Limites des circonscriptions</label>
+          <label class="check"><input type="checkbox" id="chk-cadastre"> Cadastre</label>
+          <label class="check"><input type="checkbox" id="chk-fond" checked> Couleurs de la donnée</label>
+          <label class="ligne-fond">Fond
+            <select id="sel-fond">
+              <option value="plan">Plan</option>
+              <option value="clair">Sans fond</option>
+              <option value="photo">Photo aérienne</option>
+            </select>
+          </label>
+          <div class="groupe">Lieux et quartiers</div>
+          <label class="check"><input type="checkbox" data-lieu="fs"><i class="pastille-c" style="background:#1971c2"></i> France services</label>
+          <label class="check"><input type="checkbox" data-lieu="culture"><i class="pastille-c" style="background:#7048e8"></i> Lieux culturels</label>
+          <label class="check"><input type="checkbox" data-lieu="qpv"><i class="pastille-c carre" style="background:#c2255c"></i> Quartiers prioritaires</label>
+          <div class="groupe">Programmes de l'ANCT</div>
+          <div id="liste-programmes"></div>
+          <div id="note-zone" class="note-zone" hidden>Territoires d'industrie : visible à l'échelle d'un département, découpage par commune.</div>
+        </div>
+      </div>
+      <div id="legende" class="map-ctrl bottom-left" hidden></div>
+      <div id="bulle" hidden></div>
+      <div id="chargement" hidden>Chargement…</div>
+    </section>
+  </main>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+  <script src="https://unpkg.com/chart.js@4.4.1/dist/chart.umd.js"></script>
+  <script src="/static/app.js?v=10"></script>
+</body>
+</html>

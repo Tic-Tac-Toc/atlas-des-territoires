@@ -7,6 +7,8 @@ import json
 
 from flask import abort, jsonify, request
 
+from .zones import zone_demandee, zone_filtre
+
 NIV = {"fr": "FRANCE", "reg": "REG", "dep": "DEP", "epci": "EPCI", "com": "COM"}
 
 # Équipements de la base permanente des équipements (INSEE) retenus pour la fiche : (libellé, codes BPE)
@@ -444,7 +446,15 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
         unite, source = unite.format_map(MILL), source.format_map(MILL)
         base = {"metric": "insee", "format": fmt, "couleur": coul, "titre": lib, "unite": unite, "source": source}
         par_circo = a.get("decoupage") == "circo" and level in ("fr", "reg", "dep")
+        zt = zone_demandee(level)
+        if sql is None and zt == "epci":  # salaire publié à l'échelle des intercommunalités
+            w, p = zone_filtre(zt, level, code)
+            rows = q(f"select code, v from plus.salaires where niveau = 'EPCI' and sexe = '_T' and pcs = '_T' and code in "
+                     f"(select z.epci from plus.zonage z where {w})", p)
+            return jsonify({**base, "valeurs": {r["code"]: {"v": round(r["v"])} for r in rows}})
         if sql is None:  # salaire : moyenne non additive, lue au niveau publié par l'INSEE
+            if zt:
+                return jsonify({**base, "valeurs": {}, "note": "Indicateur non disponible pour ce découpage."})
             if par_circo:
                 return jsonify({**base, "valeurs": {}, "note": "Indicateur non disponible à l'échelle des circonscriptions."})
             if level in ("fr", "reg"):
@@ -455,7 +465,10 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
                 niveau = "COM"
             rows = q(f"select code, v from plus.salaires where niveau = ? and sexe = '_T' and pcs = '_T' and {w}", [niveau] + p)
             return jsonify({**base, "valeurs": {r["code"]: {"v": round(r["v"])} for r in rows}})
-        if par_circo:
+        if zt:
+            cle_sql, jointure = f"z.{zt}", "join plus.zonage z on z.zcom = s.com"
+            w, p = zone_filtre(zt, level, code)
+        elif par_circo:
             cle_sql, jointure = "k.circo", "join com_circo k on k.com = s.com"
             w, p = {"fr": ("true", []), "reg": ("c.reg = ?", [code]),
                     "dep": ("k.circo like ? and length(k.circo) = ?", [code + "%", len(code) + 2])}[level]

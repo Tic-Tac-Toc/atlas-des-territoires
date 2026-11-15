@@ -1,6 +1,8 @@
 """Indicateurs INSEE (recensement, Filosofi, état civil) issus du « dossier complet »."""
 from flask import jsonify, request
 
+from .zones import zone_demandee, zone_filtre
+
 NIVEAU = {"com": "COM", "dep": "DEP", "reg": "REG", "epci": "EPCI"}
 
 # (clé, titre, tableau, [(mesure, libellé)], précision). Une mesure « A-B » est une différence.
@@ -195,7 +197,14 @@ def register(app, q, q1, filtre_communes):
             return jsonify({"metric": "insee", "valeurs": {}, "titre": "", "unite": ""})
         par_circo = a.get("decoupage") == "circo" and level in ("fr", "reg", "dep")
         cle_sql, jointure = "code", ""
-        if par_circo:  # pas de niveau INSEE : somme des communes rattachées à chaque circonscription
+        zt = zone_demandee(level)
+        if zt:  # somme des communes de chaque zone
+            niveau, cle_sql, jointure = "COM", f"z.{zt}", "join plus.zonage z on z.zcom = insee.code"
+            w, p = zone_filtre(zt, level, code)
+            if cle in INDICATEURS and INDICATEURS[cle][3] is None:
+                return jsonify({"metric": "insee", "valeurs": {}, "titre": INDICATEURS[cle][0], "unite": "",
+                                "note": "Indicateur publié seulement par commune et département : non disponible pour ce découpage."})
+        elif par_circo:  # pas de niveau INSEE : somme des communes rattachées à chaque circonscription
             niveau, cle_sql, jointure = "COM", "k.circo", "join com_circo k on k.com = insee.code"
             w, p = {"fr": ("true", []), "dep": ("k.circo like ? and length(k.circo) = ?", [code + "%", len(code) + 2]),
                     "reg": ("insee.code in (select code from communes where reg = ?)", [code])}[level]

@@ -13,6 +13,7 @@ import requests
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 from . import insee, plus
+from .zones import ZONES_DEC, zone_demandee, zone_filtre
 from . import nuances as nu
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -285,6 +286,20 @@ def _communes_codes(codes):
     return [f for d in sorted(deps) for f in _communes_dep(d) if f["properties"]["code"] in codes]
 
 
+_ZONES_CACHE = {}
+
+
+def _zones_geo(t, leger):
+    f = ROOT / "data" / "geo" / "zones" / f"{t}{'_fr' if leger else ''}.json"
+    if not f.exists():
+        abort(503, "Contours des zones absents (lancer scripts/build_zones.py).")
+    cle = (str(f), f.stat().st_mtime)
+    if cle not in _ZONES_CACHE:
+        _ZONES_CACHE.clear() if len(_ZONES_CACHE) > 5 else None
+        _ZONES_CACHE[cle] = json.loads(f.read_text())["features"]
+    return _ZONES_CACHE[cle]
+
+
 @app.get("/api/geo/<level>/<code>")
 def api_geo(level, code):
     """Contours des sous-territoires à cartographier (enfants) + contour du territoire."""
@@ -303,6 +318,17 @@ def api_geo(level, code):
         if level == "dep":
             contour = [f for f in _static_geo("departements.geojson")["features"] if f["properties"]["code"] == code]
         return jsonify({"type": "FeatureCollection", "features": feats, "enfant": "circo", "contour": contour})
+    zt = zone_demandee(level)
+    if zt:
+        feats = _zones_geo(zt, level == "fr")
+        if level != "fr":
+            cle = "regs" if level == "reg" else "deps"
+            feats = [f for f in feats if code in f["properties"][cle]]
+        contour = []
+        if level == "dep":
+            contour = [f for f in _static_geo("departements.geojson")["features"] if f["properties"]["code"] == code]
+        return jsonify({"type": "FeatureCollection", "features": feats, "enfant": "epci" if zt == "epci" else "zone",
+                        "zone": ZONES_DEC[zt], "contour": contour})
     if level in ("fr", "reg"):
         fc = _static_geo("departements.geojson")
         feats = fc["features"]
@@ -445,6 +471,11 @@ def api_carte():
         col = "circo"
     tg, tc = ("gen", "cand") if fine else ("gen_com", "cand_com")
     w, p = filtre(level, code)
+    zt = zone_demandee(level)
+    if zt:  # résultats des communes regroupés par zone
+        col = f"z.{zt}"
+        tg, tc = (f"{x} t join plus.zonage z on z.zcom = t.com" for x in ("gen_com", "cand_com"))
+        w, p = zone_filtre(zt, level, code)
     mode = mode_groupe(election, level, code)
     if par_circo and election.split("_")[1] == "legi" and metric != "score":
         mode = "label"  # aux législatives, chaque circonscription a ses propres candidats

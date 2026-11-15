@@ -27,7 +27,9 @@
   const estElection = () => ['gagnant', 'abstention', 'score'].includes(S.metric);
   const voisinage = () => (S.level === 'com' && estInsee() && S.info ? (S.info.epci ? { level: 'epci', code: S.info.epci, nom: S.info.epci_nom } : { level: 'dep', code: S.info.dep, nom: 'département' }) : null);
   const parCirco = () => S.decoupage === 'circo' && ['fr', 'reg', 'dep'].includes(S.level);
-  const suffixeDecoupage = () => (parCirco() ? 'decoupage=circo' : '');
+  const DEC_ZONES = { canton: 'Par canton', arr: 'Par arrondissement', epci: 'Par intercommunalité', bassin: 'Par bassin de vie', ze: "Par zone d'emploi", aav: "Par aire d'attraction" };
+  const decoupageActif = () => (['fr', 'reg', 'dep'].includes(S.level) && (S.decoupage === 'circo' || DEC_ZONES[S.decoupage]) ? S.decoupage : '');
+  const suffixeDecoupage = () => (decoupageActif() ? 'decoupage=' + decoupageActif() : '');
   const dateFr = (s) => (s ? s.split('-').reverse().join('/') : '');
   const nomPropre = (prenom, nom) => `${prenom || ''} ${nom || ''}`.trim();
   const lien = (level, code, tab) => `#/${level}/${encodeURIComponent(code)}${tab ? '/' + tab : ''}`;
@@ -230,6 +232,7 @@
     map.on('click', 'enfants-fill', (e) => {
       if (surPoint(e.point)) return;
       const p = e.features[0].properties;
+      if (!NIVEAUX[p.level]) return;  // cantons, bassins de vie… : pas de fiche dédiée
       location.hash = lien(p.level, p.code, ONGLETS_PAR_NIVEAU[p.level].includes(S.tab) ? S.tab : 'synthese');
     });
     map.on('mousemove', 'bv-fill', (e) => {
@@ -348,9 +351,9 @@
     try {
       const p = new URLSearchParams({ election: S.election, level: S.level, code: S.code, metric: S.metric });
       if (S.metric === 'score') p.set('cle', S.cle ?? '');
-      if (parCirco()) p.set('decoupage', 'circo');
+      if (decoupageActif()) p.set('decoupage', decoupageActif());
       const carte = estInsee()
-        ? await api(`/api/${S.metric.split(':')[0]}/carte?` + new URLSearchParams({ level: (voisinage() || S).level, code: (voisinage() || S).code, cle: S.metric.split(':')[1], ...(parCirco() ? { decoupage: 'circo' } : {}) }))
+        ? await api(`/api/${S.metric.split(':')[0]}/carte?` + new URLSearchParams({ level: (voisinage() || S).level, code: (voisinage() || S).code, cle: S.metric.split(':')[1], ...(decoupageActif() ? { decoupage: decoupageActif() } : {}) }))
         : await api('/api/elections/carte?' + p);
       if (jeton !== S.jeton) return;
       S.carte = carte;
@@ -598,9 +601,10 @@
     S.elections.forEach((e) => { (groupes[e.annee] = groupes[e.annee] || []).push(e); });
     sel.innerHTML = Object.keys(groupes).sort((a, b) => b - a).map((a) =>
       `<optgroup label="${a}">${groupes[a].map((e) => `<option value="${e.id}" ${e.id === S.election ? 'selected' : ''}>${esc(e.nom)}</option>`).join('')}</optgroup>`).join('');
-    const dec = { fr: [['', 'Par département'], ['circo', 'Par circonscription']], reg: [['', 'Par département'], ['circo', 'Par circonscription']], dep: [['', 'Par commune'], ['circo', 'Par circonscription']] }[S.level];
+    const zones = Object.entries(DEC_ZONES);
+    const dec = { fr: [['', 'Par département'], ['circo', 'Par circonscription'], ...zones], reg: [['', 'Par département'], ['circo', 'Par circonscription'], ...zones], dep: [['', 'Par commune'], ['circo', 'Par circonscription'], ...zones] }[S.level];
     $('#sel-decoupage').hidden = !dec;
-    if (dec) $('#sel-decoupage').innerHTML = dec.map(([v, l]) => `<option value="${v}" ${v === (parCirco() ? 'circo' : '') ? 'selected' : ''}>${l}</option>`).join('');
+    if (dec) $('#sel-decoupage').innerHTML = dec.map(([v, l]) => `<option value="${v}" ${v === decoupageActif() ? 'selected' : ''}>${l}</option>`).join('');
     const m = $('#sel-metric');
     const insee = S.level === 'bv' ? [] : S.indicateurs;
     m.innerHTML = '<option value="aucun">Limites et repères</option>' +

@@ -64,6 +64,7 @@ FICHIERS = {
     "hlm.csv": "https://opendata.caissedesdepots.fr/api/explore/v2.1/catalog/datasets/logements-sociaux-dans-les-communes/exports/csv?use_labels=false",
     "gares_freq.csv": SNCF + "/frequentation-gares/exports/csv?use_labels=false",
     "gares.csv": SNCF + "/gares-de-voyageurs/exports/csv?use_labels=false",
+    "zonages.zip": ("annee", "https://www.insee.fr/fr/statistiques/fichier/7671844/table-appartenance-geo-communes-{annee}.zip"),
 }
 NIVEAUX = "('COM', 'EPCI', 'DEP', 'REG', 'FRANCE')"
 INFOS = {}  # nom de fichier -> précisions sur la version téléchargée (année, date de mise à jour)
@@ -73,6 +74,17 @@ def resoudre(nom, spec):
     """Renvoie la liste [(fichier local, adresse)] à télécharger pour une entrée de FICHIERS."""
     if isinstance(spec, str):
         return [(nom, spec)]
+    if spec[0] == "annee":  # adresse datée : on prend l'année la plus récente qui répond
+        an = datetime.date.today().year + 1
+        for annee in range(an, an - 4, -1):
+            url = spec[1].format(annee=annee)
+            r = requests.get(url, stream=True, timeout=120, headers=UA)
+            ok = r.status_code == 200 and "zip" in (r.headers.get("content-type") or "")
+            r.close()
+            if ok:
+                INFOS[nom] = {"annee": annee}
+                return [(nom, url)]
+        raise RuntimeError(f"Aucun millésime trouvé pour {nom}")
     if spec[0] == "insee":
         an = datetime.date.today().year + 1
         for annee in range(an, an - 5, -1):
@@ -330,6 +342,18 @@ def build():
         left join read_csv_auto('{R}gares_freq.csv', all_varchar=true) f on contains(g.codes_uic, f.code_uic_complet)
         where g.codeinsee is not null qualify row_number() over (partition by g.id order by voyageurs desc nulls last) = 1""")
 
+    # ---- Zonages : rattachement de chaque commune aux découpages supra-communaux (INSEE)
+    fz = un(extraire("zonages") / "*.xlsx")
+
+    def feuille_z(nom, cols):
+        return (f"select {cols} from read_xlsx('{fz}', sheet='{nom}', all_varchar=true, header=false, range='A7:N40000', "
+                f"stop_at_empty=false) where A is not null")
+    cols_z = "A zcom, C zdep, E zreg, F epci, H arr, I canton, J ze, L aav, M bassin"
+    etape("zonage", f"create table zonage as {feuille_z('COM', cols_z)} union all {feuille_z('ARM', cols_z)}")
+    etape("zones", f"""create table zones as
+        select case A when 'ARR' then 'arr' when 'CANOV' then 'canton' when 'ZE2020' then 'ze' when 'AAV2020' then 'aav' when 'BV2022' then 'bassin' else 'epci' end type, B code, C nom
+        from ({feuille_z('Zones_supra_communales', 'A, B, C')}) where A in ('ARR', 'CANOV', 'ZE2020', 'AAV2020', 'BV2022', 'EPCI')""")
+
     # ---- Millésime de chaque source, affiché dans l'application
     infos = json.loads((RAW / "infos.json").read_text()) if (RAW / "infos.json").exists() else {}
 
@@ -360,10 +384,13 @@ def build():
         ("ips", "Indices de position sociale", "Éducation nationale", "rentrée " + an("select max(rentree) from ips where niveau = 'college'")),
         ("hlm", "Taux de logements sociaux", "Caisse des Dépôts (RPLS)", "extraction du " + maj("hlm.csv")),
         ("gares", "Gares et fréquentation", "SNCF", col_voy[-4:]),
+        ("zonage", "Zonages (cantons, arrondissements, bassins de vie, zones d'emploi…)", "INSEE",
+         "géographie " + str((infos.get("zonages.zip") or {}).get("annee", ""))),
     ]
     c.execute("create table sources (cle varchar, nom varchar, producteur varchar, millesime varchar)")
     c.executemany("insert into sources values (?, ?, ?, ?)", sources)
 
+    c.execute("create index ix_zonage on zonage (zcom)")
     for t, cols in {"etabs": "com", "ips": "com", "hlm": "com", "gares": "com", "fs": "com", "delinq": "com", "apl": "com", "culture": "com", "fibre": "com", "dot": "com", "fv": "com",
                     "qpv": "com", "catnat": "com", "pprn": "com", "bpe": "niveau, code", "salaires": "niveau, code",
                     "tourisme": "niveau, code", "creations": "niveau, code", "pvd": "com", "crte": "com"}.items():
@@ -371,7 +398,7 @@ def build():
     # Garde-fou : une source tronquée ou dont le format a changé ne doit pas remplacer une base saine
     MINIMUMS = {"fs": 2000, "delinq": 3000000, "apl": 30000, "culture": 50000, "fibre": 30000, "dot": 80000, "fv": 15000,
                 "qpv": 1300, "pvd": 1200, "crte": 25000, "catnat": 150000, "pprn": 8000, "bpe": 600000, "salaires": 50000,
-                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000}
+                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000, "zonage": 34000, "zones": 4000}
     trop_peu = {t: n for t, m in MINIMUMS.items() if (n := c.execute(f"select count(*) from {t}").fetchone()[0]) < m}
     if trop_peu:
         c.close()

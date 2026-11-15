@@ -11,5 +11,6 @@ fi
 if [ "$1" = "--plus" ] || [ "$2" = "--plus" ]; then  # base annexe (scripts/build_plus.py), construite en local
   rsync -az --partial data/plus.duckdb vigie:/opt/atlas/data/plus.duckdb.nouveau
   ssh vigie 'mv /opt/atlas/data/plus.duckdb.nouveau /opt/atlas/data/plus.duckdb'
+  [ -d data/geo/zones ] && rsync -az --delete data/geo/zones/ vigie:/opt/atlas/data/geo/zones/  # contours des cantons, bassins de vie… (scripts/build_zones.py)
 fi
 ssh vigie 'chown -R atlas:atlas /opt/atlas && /opt/atlas/.venv/bin/pip -q install -r /opt/atlas/requirements.txt && systemctl restart atlas && sleep 2 && systemctl is-active atlas'

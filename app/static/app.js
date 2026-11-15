@@ -1263,6 +1263,27 @@
       <small><b>${eur(x.subvention ?? x.montant)}</b>${x.cout ? ` sur un coût de ${eur(x.cout)} (${pc(100 * x.subvention / x.cout, 0)})` : ''}</small></div>`).join('');
     const liste = (l, tag) => projets(l.slice(0, 8), tag) + (l.length > 8 ? replie(`Voir ${l.length - 8} projets de plus${l.length >= 120 ? ' (120 plus importants et récents)' : ''}`, projets(l.slice(8), tag)) : '');
     let h = '';
+    const g = d.dgf;
+    if (g) {
+      const der = g.annees[g.annees.length - 1], prem = g.annees[0];
+      const v = (s, k, a) => (s[k] && s[k][a] != null ? s[k][a] : null);
+      const c = g.communes, tot = v(c, 'dgf', der), hab = tot != null && v(c, 'pop', der) ? tot / v(c, 'pop', der) : null;
+      const evol = (s) => (v(s, 'dgf', prem) ? 100 * (v(s, 'dgf', der) / v(s, 'dgf', prem) - 1) : null);
+      const signe = (x) => (x == null ? '' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} % depuis ${prem}`);
+      const LIB = { forfaitaire: 'Dotation forfaitaire', dsr: 'Solidarité rurale (DSR)', dsu: 'Solidarité urbaine (DSU)', dnp: 'Péréquation (DNP)', interco: "Dotation d'intercommunalité", compensation: 'Dotation de compensation', dfm: 'Fonctionnement minimale (DFM)', dpu: 'Péréquation urbaine (DPU)' };
+      const p = g.propre, tp = p ? v(p.series, 'dgf', der) : null;
+      h += bloc(`Dotation globale de fonctionnement ${der}`, `<div class="indics">
+          <div class="indic ${carto ? 'clic' : ''}" ${carto ? 'data-plus="dgf" title="Afficher sur la carte"' : ''}><b>${eur(tot)}</b><span>${S.level === 'com' ? 'versés à la commune' : 'versés aux communes'}</span><small>${signe(evol(c))}</small></div>
+          <div class="indic"><b>${hab != null ? n0(hab) + ' €' : '—'}</b><span>par habitant</span><small>France ${n0(g.france_hab)} €</small></div>
+          ${p && tp != null ? `<div class="indic"><b>${eur(tp)}</b><span>versés à ${p.qui}</span><small>${signe(evol(p.series))}</small></div>
+          <div class="indic"><b>${v(p.series, 'pop', der) ? n0(tp / v(p.series, 'pop', der)) + ' €' : '—'}</b><span>par habitant, pour ${p.qui}</span></div>` : ''}</div>
+        <div style="height:200px;margin-top:10px"><canvas id="g-dgf"></canvas></div>
+        ${p ? `<table class="simple" style="margin-top:8px"><tr><th>DGF de ${p.qui === "l'intercommunalité" ? "l'intercommunalité" : 'du département'}</th><th class="num">${prem}</th><th class="num">${der}</th></tr>
+          ${Object.keys(LIB).filter((k) => p.series[k] && v(p.series, k, der)).map((k) => `<tr><td>${LIB[k]}</td><td class="num">${eur(v(p.series, k, prem))}</td><td class="num">${eur(v(p.series, k, der))}</td></tr>`).join('')}
+          <tr><td><b>Total</b></td><td class="num">${eur(v(p.series, 'dgf', prem))}</td><td class="num"><b>${eur(tp)}</b></td></tr></table>` : ''}
+        <div class="source">Source : OFGL d'après la DGCL, montants notifiés ${esc(d.millesimes.dgf || '')}. Par habitant : rapporté à la population dite « DGF », qui ajoute les résidences secondaires. Le graphique détaille la dotation des communes ; les autres composantes (commune nouvelle, aménités rurales…) ne sont pas distinguées.</div>`,
+        carto ? '<small class="muted">cliquez pour cartographier</small>' : '');
+    }
     h += bloc("Dotations d'investissement de l'État", dot.n ? `<div class="indics">
         <div class="indic ${carto ? 'clic' : ''}" ${carto ? 'data-plus="dotations" title="Afficher sur la carte"' : ''}><b>${eur(dot.total)}</b><span>de subventions, 2020-2025</span>${d.population ? `<small>${n0(dot.total / d.population)} € par habitant</small>` : ''}</div>
         <div class="indic"><b>${n0(dot.n)}</b><span>projets soutenus</span><small>${eur(dot.cout)} d'investissements aidés</small></div></div>
@@ -1279,6 +1300,16 @@
       : '<div class="vide">Aucun projet recensé entre 2023 et 2025.</div>');
     contenu.innerHTML = h;
     brancherCartes();
+    if ($('#g-dgf')) {
+      const c = d.dgf.communes, an = d.dgf.annees;
+      const comp = [['forfaitaire', 'Forfaitaire', '#2b4acb'], ['dsr', 'Solidarité rurale', '#1d7a5f'], ['dsu', 'Solidarité urbaine', '#e0566f'], ['dnp', 'Péréquation', '#f0a81c']];
+      const autres = an.map((a) => Math.max(0, ((c.dgf || {})[a] || 0) - comp.reduce((s, [k]) => s + ((c[k] || {})[a] || 0), 0)));
+      graphique($('#g-dgf'), { type: 'bar', data: { labels: an, datasets: [...comp.filter(([k]) => c[k]).map(([k, lib, coul]) => ({ label: lib, backgroundColor: coul, data: an.map((a) => c[k][a] || 0) })),
+        ...(autres.some((x) => x > 1) ? [{ label: 'Autres', backgroundColor: '#c9ced8', data: autres }] : [])] },
+        options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { labels: { boxWidth: 8, boxHeight: 8, font: { size: 10.5 } } }, tooltip: { callbacks: { label: (x) => `${x.dataset.label} : ${eur(x.parsed.y)}` } } },
+          scales: { x: { stacked: true }, y: { stacked: true, ticks: { callback: (v2) => eur(v2) } } } } });
+    }
     if ($('#g-dot')) {
       const annees = [...new Set(dot.annees.map((x) => x.annee))].sort();
       const disp = [...new Set(dot.annees.map((x) => x.dispositif))];

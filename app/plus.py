@@ -80,6 +80,10 @@ CARTES = {
                   "select c.code com, coalesce(max(k.n), 0) num, max(c.population) den from communes c left join plus.creations k "
                   "on k.niveau = 'COM' and k.code = c.code and k.annee = (select max(annee) from plus.creations) and k.activite = '_T' and k.forme = '_T' "
                   "where c.population > 0 group by 1", 1000),
+    "dgf": ("Dotation globale de fonctionnement des communes", "eur", "euros par habitant (population DGF)", "#1d7a5f",
+            "OFGL {dgf}", "select d.code com, d.valeur num, p.valeur den from plus.dgf d join plus.dgf p on p.niveau = 'com' "
+            "and p.code = d.code and p.annee = d.annee and p.variable = 'pop' where d.niveau = 'com' and d.variable = 'dgf' "
+            "and d.annee = (select max(annee) from plus.dgf)", 1),
     "salaire": ("Salaire net mensuel moyen", "eur", "euros, secteur privé, équivalent temps plein", "#2b4acb", "INSEE {salaires}", None, 1),
     "ips": ("Indice de position sociale des écoles", "dec", "moyenne des écoles ; 100 = moyenne nationale d'origine", "#7048e8",
             "Éducation nationale", "select com, sum(ips) num, count(*) den from plus.ips where niveau = 'ecole' group by 1", 1),
@@ -249,6 +253,9 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
         nc = q1(f"select count(*) n from communes where {wc} and not {ARR}", pc_)["n"]
         ncat = q1(f"select count(*) n from (select distinct com, risque, debut from plus.catnat where {w})", p)["n"]
         add("Sécurité et risques", "catnat", "Catastrophes naturelles reconnues par commune depuis 1982", ncat / nc if nc else None, "dec1")
+        g = q1(f"select sum(valeur) filter (where variable = 'dgf') / nullif(sum(valeur) filter (where variable = 'pop'), 0) v "
+               f"from plus.dgf where niveau = 'com' and annee = (select max(annee) from plus.dgf) and {wc}", pc_)
+        add("Aides de l'État", "dgf", "DGF des communes, par habitant", g and g["v"], "eur")
         if pop:
             wd, pd_ = filtre_aides(level, code, "dot")
             add("Aides de l'État", "dotations", f"Dotations d'investissement {MILL['dot']}, par habitant",
@@ -354,7 +361,23 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
               "projets": q(f"select annee, demarche, beneficiaire nom, projet intitule, montant from plus.fv where {w} "
                            f"order by annee desc, montant desc limit 120", p),
               **(q1(f"select count(*) n, sum(montant) total from plus.fv where {w}", p) or {})}
-        return jsonify({"population": pop, "dotations": dot, "fonds_vert": fv})
+        def series(niveau, w_, p_):
+            out = {}
+            for r in q(f"select annee, variable, sum(valeur) v from plus.dgf where niveau = ? and {w_} group by 1, 2", [niveau] + p_):
+                out.setdefault(r["variable"], {})[r["annee"]] = r["v"]
+            return out
+        wc, pc_ = cw(level, code, "code")
+        com = series("com", wc, pc_)
+        annees = sorted(com.get("dgf", {}))
+        propre = None
+        if level in ("epci", "dep"):
+            s = series(level, "code = ?", [code])
+            if s.get("dgf"):
+                propre = {"qui": "l'intercommunalité" if level == "epci" else "le conseil départemental", "series": s}
+        fr = q1(f"select sum(valeur) filter (where variable = 'dgf') / nullif(sum(valeur) filter (where variable = 'pop'), 0) v "
+                f"from plus.dgf where niveau = 'com' and annee = (select max(annee) from plus.dgf)")
+        dgf = {"annees": annees, "communes": com, "propre": propre, "france_hab": fr and fr["v"]} if annees else None
+        return jsonify({"population": pop, "dotations": dot, "fonds_vert": fv, "dgf": dgf, "millesimes": dict(MILL)})
 
     # ---------------------------------------------------- compléments économiques
     @app.get("/api/plus/economie/<level>/<code>")

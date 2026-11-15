@@ -86,3 +86,7 @@ Déploiement : `sh scripts/deploy.sh --plus`.
 ## Sauvegarde et restauration
 
 `sh scripts/sauvegarde.sh` rapatrie la configuration du serveur dans `sauvegardes/`. La marche à suivre pour remonter le service est dans `deploy/RESTAURATION.md`.
+
+## Découpages de la carte
+
+`python scripts/build_zones.py` fusionne les communes en cantons, arrondissements, intercommunalités, bassins de vie, zones d'emploi et aires d'attraction (`data/geo/zones/`, envoyé au serveur par `deploy.sh --plus`). À relancer une fois par an ; demande `shapely` (`pip install -r requirements-dev.txt`), sur le poste de travail seulement.

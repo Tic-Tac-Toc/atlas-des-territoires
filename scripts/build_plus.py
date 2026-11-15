@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import zipfile
+from urllib.parse import urlencode
 from pathlib import Path
 
 import duckdb
@@ -32,6 +33,7 @@ OUT = ROOT / "data" / "plus.duckdb"
 DREES = "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/530_l-accessibilite-potentielle-localisee-apl/attachments"
 EDUC = "https://data.education.gouv.fr/api/explore/v2.1/catalog/datasets"
 SNCF = "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets"
+OFGL = "https://data.ofgl.fr/api/explore/v2.1/catalog/datasets"
 UA = {"User-Agent": "atlas-territoires/1.0"}
 
 # Chaque fichier est décrit par : une adresse stable ; ("dg", id du jeu data.gouv, motif) pour prendre la ressource la
@@ -64,6 +66,15 @@ FICHIERS = {
     "hlm.csv": "https://opendata.caissedesdepots.fr/api/explore/v2.1/catalog/datasets/logements-sociaux-dans-les-communes/exports/csv?use_labels=false",
     "gares_freq.csv": SNCF + "/frequentation-gares/exports/csv?use_labels=false",
     "gares.csv": SNCF + "/gares-de-voyageurs/exports/csv?use_labels=false",
+    "dgf_communes.csv": OFGL + "/dotations-communes/exports/csv?" + urlencode({
+        "select": "exercice,code_insee,variable,valeur",
+        "where": "variable in ('Montant Dotation DGF','Montant Dotation forfaitaire','Montant Dotation DSR','Montant Dotation DSU',"
+                 "'Montant Dotation DNP','Potentiel financier','Population DGF')"}),
+    "dgf_gfp.csv": OFGL + "/dotations-gfp/exports/csv?" + urlencode({
+        "select": "exercice,siren,variable,valeur",
+        "where": "variable in ('Montant DGF','Montant Dotation intercommunalité','Montant Dotation de compensation','Population DGF')"}),
+    "dgf_dep.csv": OFGL + "/dotations-departements/exports/csv?" + urlencode({
+        "select": "exercice,code_departement,population,variable,valeur", "where": "categorie='DGF' and unite='euros'"}),
     "zonages.zip": ("annee", "https://www.insee.fr/fr/statistiques/fichier/7671844/table-appartenance-geo-communes-{annee}.zip"),
 }
 NIVEAUX = "('COM', 'EPCI', 'DEP', 'REG', 'FRANCE')"
@@ -342,6 +353,22 @@ def build():
         left join read_csv_auto('{R}gares_freq.csv', all_varchar=true) f on contains(g.codes_uic, f.code_uic_complet)
         where g.codeinsee is not null qualify row_number() over (partition by g.id order by voyageurs desc nulls last) = 1""")
 
+    # ---- Dotation globale de fonctionnement (OFGL d'après la DGCL) : communes, intercommunalités, départements
+    VARS = {"Montant Dotation DGF": "dgf", "Montant DGF": "dgf", "Montant DGF notifiée totale": "dgf",
+            "Montant Dotation forfaitaire": "forfaitaire", "Montant Dotation DSR": "dsr", "Montant Dotation DSU": "dsu",
+            "Montant Dotation DNP": "dnp", "Potentiel financier": "potfin", "Population DGF": "pop",
+            "Montant Dotation intercommunalité": "interco", "Montant Dotation de compensation": "compensation",
+            "Montant Dotation de fonctionnement minimale": "dfm", "Montant Dotation de péréquation urbaine": "dpu"}
+    cas = "case variable " + " ".join(f"when '{k}' then '{v}'" for k, v in VARS.items()) + " end"
+
+    def dgf(f, niveau, col):
+        return (f"select '{niveau}' niveau, cast({col} as varchar) code, cast(exercice as integer) annee, {cas} variable, "
+                f"{num('valeur')} valeur from read_csv_auto('{R}{f}.csv', all_varchar=true, delim=';') where {cas} is not null")
+    etape("dgf", f"""create table dgf as {dgf('dgf_communes', 'com', 'code_insee')} union all {dgf('dgf_gfp', 'epci', 'siren')}
+        union all {dgf('dgf_dep', 'dep', 'code_departement')}
+        union all select distinct 'dep', code_departement, cast(exercice as integer), 'pop', {num('population')}
+                  from read_csv_auto('{R}dgf_dep.csv', all_varchar=true, delim=';')""")
+
     # ---- Zonages : rattachement de chaque commune aux découpages supra-communaux (INSEE)
     fz = un(extraire("zonages") / "*.xlsx")
 
@@ -384,6 +411,7 @@ def build():
         ("ips", "Indices de position sociale", "Éducation nationale", "rentrée " + an("select max(rentree) from ips where niveau = 'college'")),
         ("hlm", "Taux de logements sociaux", "Caisse des Dépôts (RPLS)", "extraction du " + maj("hlm.csv")),
         ("gares", "Gares et fréquentation", "SNCF", col_voy[-4:]),
+        ("dgf", "Dotation globale de fonctionnement", "OFGL d'après la DGCL", periode("dgf")),
         ("zonage", "Zonages (cantons, arrondissements, bassins de vie, zones d'emploi…)", "INSEE",
          "géographie " + str((infos.get("zonages.zip") or {}).get("annee", ""))),
     ]
@@ -391,6 +419,7 @@ def build():
     c.executemany("insert into sources values (?, ?, ?, ?)", sources)
 
     c.execute("create index ix_zonage on zonage (zcom)")
+    c.execute("create index ix_dgf on dgf (niveau, code)")
     for t, cols in {"etabs": "com", "ips": "com", "hlm": "com", "gares": "com", "fs": "com", "delinq": "com", "apl": "com", "culture": "com", "fibre": "com", "dot": "com", "fv": "com",
                     "qpv": "com", "catnat": "com", "pprn": "com", "bpe": "niveau, code", "salaires": "niveau, code",
                     "tourisme": "niveau, code", "creations": "niveau, code", "pvd": "com", "crte": "com"}.items():
@@ -398,7 +427,7 @@ def build():
     # Garde-fou : une source tronquée ou dont le format a changé ne doit pas remplacer une base saine
     MINIMUMS = {"fs": 2000, "delinq": 3000000, "apl": 30000, "culture": 50000, "fibre": 30000, "dot": 80000, "fv": 15000,
                 "qpv": 1300, "pvd": 1200, "crte": 25000, "catnat": 150000, "pprn": 8000, "bpe": 600000, "salaires": 50000,
-                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000, "zonage": 34000, "zones": 4000}
+                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000, "zonage": 34000, "zones": 4000, "dgf": 1500000}
     trop_peu = {t: n for t, m in MINIMUMS.items() if (n := c.execute(f"select count(*) from {t}").fetchone()[0]) < m}
     if trop_peu:
         c.close()

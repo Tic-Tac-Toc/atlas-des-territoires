@@ -137,6 +137,18 @@ def filtre(level, code, fine=False):
     abort(400, "niveau inconnu")
 
 
+_CIRCOS = {}
+
+
+def circos_dep(dep):
+    """Circonscriptions d'un département, d'après les législatives 2024 (com_circo n'en garde qu'une par commune,
+    ce qui en ferait disparaître dans les grandes villes)."""
+    if not _CIRCOS:
+        for r in q("select distinct circo from gen_com where id_election = '2024_legi_t1' and circo is not null order by 1"):
+            _CIRCOS.setdefault(r["circo"][:-2], []).append(r["circo"])
+    return _CIRCOS.get(dep, [])
+
+
 def nom_circo(code):
     dep, num = code[:-2], int(code[-2:])
     d = q1("select nom from departements where code = ?", [dep])
@@ -159,8 +171,7 @@ def info(level, code):
                [code]) or abort(404)
         s = q1("select sum(population) pop, sum(surface)/100 km2, count(*) n, count(distinct epci) e "
                "from communes where dep = ?", [code])
-        nc = q1("select count(distinct circo) n from com_circo where circo like ? and length(circo) = ?",
-                [code + "%", len(code) + 2])
+        nc = {"n": len(circos_dep(code))}
         return {"level": level, "code": code, "nom": d["nom"], "population": s["pop"], "surface": s["km2"],
                 "nb_communes": s["n"], "nb_epci": s["e"], "nb_circos": nc["n"],
                 "parents": [fr, {"level": "reg", "code": d["reg"], "nom": d["reg_nom"]}]}
@@ -231,7 +242,26 @@ def api_recherche():
                               f" · {r['population'] or 0:,} hab.".replace(",", " ")})
     for r in q(f"select code, nom from epcis where {norm} like ? order by population desc limit 5", [like]):
         out.append({"level": "epci", "code": r["code"], "nom": r["nom"], "detail": "Intercommunalité"})
-    return jsonify(out)
+    if request.args.get("circos"):  # zones de recherche : « ain », « ain 3 », « 01 », « circonscription rhône 12 »…
+        mots = [m for m in re.split(r"[^a-z0-9]+", s) if m and not m.startswith("circ") and m not in ("e", "re", "er", "eme")]
+        while mots and mots[0] in ("de", "du", "la", "le", "l", "d", "des"):  # « circonscription de l'Ain »
+            mots.pop(0)
+        nums = [int(re.match(r"\d+", m).group()) for m in mots if re.match(r"\d+(e|re|er|eme)?$", m)]
+        texte = " ".join(m for m in mots if not re.match(r"\d+(e|re|er|eme)?$", m))
+        deps = []
+        if texte:
+            deps = q(f"select code from departements where replace({norm}, '-', ' ') like ? order by ({norm} like ?) desc limit 3",
+                     [f"%{texte}%", f"{texte}%"])
+            num = nums[0] if nums else None
+        elif nums:  # « 01 » ou « 69 3 » : le premier nombre est le département
+            deps = q("select code from departements where code = ?", [s.split()[0].upper().zfill(2)])
+            num = nums[1] if len(nums) > 1 else None
+        for d in deps:
+            for c in circos_dep(d["code"]):
+                if num is None or int(c[-2:]) == num:
+                    out.append({"level": "circo", "code": c, "nom": nom_circo(c), "detail": "Circonscription"})
+        out = [o for o in out if o["level"] != "com"]
+    return jsonify(out[:40])
 
 
 @app.get("/api/enfants/<level>/<code>")
@@ -244,9 +274,7 @@ def api_enfants(level, code):
         return jsonify({"departements": q("select code, nom from departements where reg = ? order by code", [code])})
     if level == "dep":
         return jsonify({
-            "circos": [{"code": r["circo"], "nom": nom_circo(r["circo"])} for r in q(
-                "select distinct circo from com_circo where circo like ? and length(circo) = ? order by 1",
-                [code + "%", len(code) + 2])],
+            "circos": [{"code": c, "nom": nom_circo(c)} for c in circos_dep(code)],
             "epcis": q("select e.code, e.nom, count(*) n from communes c join epcis e on e.code=c.epci "
                        "where c.dep = ? group by all order by sum(c.population) desc", [code]),
             "communes": q("select code, nom, population from communes where dep = ? "

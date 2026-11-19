@@ -1386,7 +1386,7 @@
     const formulaire = () => `
       <div class="sel-ou"><span class="muted">Où chercher</span>
         <div class="sel-ou-l"><b>${esc(S.info.nom)}</b> <small class="muted">${esc(NIVEAUX[S.level].toLowerCase())}</small><button type="button" class="btn mini" id="sel-changer">Changer de zone</button></div>
-        <div id="sel-zone-choix" hidden><div class="search" style="max-width:none"><input class="champ" id="sel-zone-q" style="width:100%" placeholder="Une région, un département, une intercommunalité…" autocomplete="off"><ul id="sel-zone-sugg" class="cmp-sugg" hidden></ul></div>
+        <div id="sel-zone-choix" hidden><div class="search" style="max-width:none"><input class="champ" id="sel-zone-q" style="width:100%" placeholder="Région, département, intercommunalité, ou « Ain 3 » pour une circonscription" autocomplete="off"><ul id="sel-zone-sugg" class="cmp-sugg" hidden></ul></div>
           <div class="liste-liens" style="margin-top:6px">${[{ level: 'fr', code: 'fr', nom: 'France entière' }, ...(S.info.parents || []).filter((p) => p.level !== 'fr')].filter((p) => !(p.level === S.level && p.code === S.code)).map((p) => `<a href="${lien(p.level, p.code, 'selection')}">${esc(p.nom)}</a>`).join('')}</div></div></div>
       <div class="sel-zone">Chercher les
         <select id="sel-unite">${unites.map((u) => `<option value="${u}" ${u === sel.unite ? 'selected' : ''}>${UNITES_LIB[u]}</option>`).join('')}</select> qui remplissent
@@ -1441,7 +1441,7 @@
       clearTimeout(zTempo);
       if (txt.length < 2) { sugg.hidden = true; return; }
       zTempo = setTimeout(async () => {
-        zProps = (await api('/api/recherche?q=' + encodeURIComponent(txt)).catch(() => [])).filter((r) => S.critDispo.unites[r.level]);
+        zProps = (await api('/api/recherche?circos=1&q=' + encodeURIComponent(txt)).catch(() => [])).filter((r) => S.critDispo.unites[r.level]);
         sugg.innerHTML = zProps.map((r, i) => `<li data-i="${i}"><span>${esc(r.nom)}</span><small>${esc(r.detail)}</small></li>`).join('') || '<li class="muted">Aucune zone trouvée (les communes ne sont pas des zones de recherche)</li>';
         sugg.hidden = false;
       }, 140);

@@ -302,3 +302,25 @@ details.replie summary { cursor: pointer; color: var(--accent); font-size: 13px;
   #tabs { overflow-x: auto; }
   table.simple { font-size: 12.5px; }
 }
+
+/* Recherche par critères */
+.sel-zone { margin-bottom: 10px; line-height: 1.9; }
+.sel-zone select, .crit select, .sel-scrutin select { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--trait); border-radius: 8px; background: #fff; max-width: 100%; }
+.crit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 0; border-top: 1px solid var(--trait); }
+.crit .c-cle { flex: 1 1 100%; min-width: 0; }
+.crit .c-score { flex: 1 1 100%; min-width: 0; }
+.crit .c-seuil { display: flex; gap: 6px; align-items: center; flex: 1; min-width: 0; }
+.crit .c-val { width: 92px; padding: 5px 8px; }
+.crit .c-fixe { flex: 1; }
+.crit .c-suppr { border: 0; background: none; font-size: 18px; color: var(--doux); cursor: pointer; padding: 0 6px; margin-left: auto; }
+.crit .c-suppr:disabled { opacity: .25; cursor: default; }
+.sel-scrutin { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; }
+.sel-scrutin select { flex: 1; min-width: 0; }
+.sel-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.btn.fort { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.mini { padding: 3px 9px; font-size: 12px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.table-large { overflow-x: auto; }
+table.simple.tri th { cursor: pointer; white-space: normal; vertical-align: bottom; }
+table.simple.tri th:hover { color: var(--encre); }
+#btn-selection.actif { background: var(--accent-doux); border-color: var(--accent); color: var(--accent); }
+@media (max-width: 640px) { #btn-selection { order: 2; } }

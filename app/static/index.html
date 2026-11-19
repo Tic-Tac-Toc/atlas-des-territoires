@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <meta name="theme-color" content="#1f2d5c">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="/static/style.css?v=11">
+  <link rel="stylesheet" href="/static/style.css?v=15">
 </head>
 <body>
   <header>
@@ -18,6 +18,7 @@
       <input id="q" type="search" placeholder="Rechercher une commune, un département, une intercommunalité, un code postal…" autocomplete="off">
       <ul id="suggestions" hidden></ul>
     </div>
+    <a id="btn-selection" class="btn" href="#/fr/fr/selection" title="Chercher les communes, intercommunalités ou départements qui remplissent des critères">Critères</a>
     <a id="btn-comparer" class="btn" href="#/fr/fr/comparer" title="Comparer ce territoire avec d'autres">Comparer</a>
     <a id="btn-fiche" class="btn" target="_blank" rel="noopener" title="Fiche imprimable du territoire affiché">Fiche PDF</a>
     <a id="btn-note" class="btn" target="_blank" rel="noopener" title="Note de déplacement : l'essentiel avant une visite">Note</a>
@@ -75,6 +76,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
   <script src="https://unpkg.com/chart.js@4.4.1/dist/chart.umd.js"></script>
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

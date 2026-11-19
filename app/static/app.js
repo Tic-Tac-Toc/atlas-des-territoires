@@ -43,14 +43,14 @@
 
   const NIVEAUX = { fr: 'Pays', reg: 'Région', dep: 'Département', circo: 'Circonscription législative', epci: 'Intercommunalité', com: 'Commune', bv: 'Bureau de vote' };
   const ONGLETS = {
-    synthese: 'Fiche', insee: 'Population', elections: 'Élections', elus: 'Élus', comparer: 'Comparer', economie: 'Économie', finances: 'Finances', foncier: 'Foncier', services: 'Services', securite: 'Sécurité', aides: 'Aides',
+    synthese: 'Fiche', insee: 'Population', elections: 'Élections', elus: 'Élus', comparer: 'Comparer', economie: 'Économie', finances: 'Finances', foncier: 'Foncier', services: 'Services', securite: 'Sécurité', aides: 'Aides', selection: 'Recherche',
   };
   const ONGLETS_PAR_NIVEAU = {
-    fr: ['synthese', 'comparer', 'insee', 'services', 'securite', 'aides', 'elus', 'elections'],
-    reg: ['synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'elus', 'elections'],
-    dep: ['synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'elus', 'elections'],
-    circo: ['synthese', 'comparer', 'insee', 'services', 'securite', 'aides', 'elus', 'elections'],
-    epci: ['synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'elus', 'elections'],
+    fr: ['selection', 'synthese', 'comparer', 'insee', 'services', 'securite', 'aides', 'elus', 'elections'],
+    reg: ['selection', 'synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'elus', 'elections'],
+    dep: ['selection', 'synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'elus', 'elections'],
+    circo: ['selection', 'synthese', 'comparer', 'insee', 'services', 'securite', 'aides', 'elus', 'elections'],
+    epci: ['selection', 'synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'elus', 'elections'],
     com: ['synthese', 'comparer', 'insee', 'services', 'securite', 'economie', 'finances', 'aides', 'foncier', 'elus', 'elections'],
     bv: ['elections'],
   };
@@ -265,7 +265,7 @@
     });
     map.on('click', 'points', (e) => {
       const p = e.features[0].properties;
-      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${esc(p.nom)}</b><br><small>${esc(p.adresse || '')}</small>`).addTo(map);
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${esc(p.nom)}</b><br><small>${esc(p.adresse || '')}</small>${p.lien ? `<br><a href="${esc(p.lien)}">Ouvrir la fiche →</a>` : ''}`).addTo(map);
     });
   }
 
@@ -591,6 +591,9 @@
     const b = $('#btn-fiche');
     const t = S.level === 'bv' ? { level: 'com', code: S.code.split('_')[0] } : { level: S.level, code: S.code };
     b.href = '/fiche?' + new URLSearchParams({ ...t, ...(S.election ? { election: S.election } : {}) });
+    const zs = ['com', 'bv'].includes(S.level) && S.info ? { level: 'dep', code: S.info.dep } : { level: S.level, code: S.code };
+    $('#btn-selection').href = lien(zs.level, zs.code, 'selection');
+    $('#btn-selection').classList.toggle('actif', S.tab === 'selection');
     $('#btn-note').href = '/fiche?' + new URLSearchParams({ ...t, mode: 'note' });
   }
   ['#tabs', '#sous-tabs'].forEach((s) => $(s).addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) location.hash = lien(S.level, S.code, b.dataset.t); }));
@@ -1352,11 +1355,139 @@
       options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: { callback: (v) => n0(v) } } } } });
   }
 
-  const RENDUS = { synthese: ongletSynthese, insee: ongletInsee, comparer: ongletComparer, elections: ongletElections, elus: ongletElus, economie: ongletEconomie, finances: ongletFinances, foncier: ongletFoncier, services: ongletServices, securite: ongletSecurite, aides: ongletAides };
+  // ------------------------------------------------------------ recherche par critères
+  const UNITES_LIB = { com: 'communes', epci: 'intercommunalités', dep: 'départements' };
+  const lireSel = () => { try { return JSON.parse(localStorage.getItem('atlas.selection') || 'null') || {}; } catch (e) { return {}; } };
+  const ecrireSel = (s) => localStorage.setItem('atlas.selection', JSON.stringify(s));
+
+  async function ongletSelection(jeton) {
+    contenu.innerHTML = attente;
+    if (!S.critDispo) S.critDispo = await api('/api/selection/criteres');
+    if (jeton !== S.jeton) return;
+    const dispo = S.critDispo.criteres, unites = S.critDispo.unites[S.level] || ['com'];
+    const sel = lireSel();
+    if (!unites.includes(sel.unite)) sel.unite = unites[0];
+    if (!Array.isArray(sel.criteres) || !sel.criteres.length) sel.criteres = [{ cle: 'terr:population', op: '>=', valeur: '' }];
+    if (!S.elections.find((e) => e.id === sel.election)) sel.election = S.election;
+    const info = (cle) => dispo.find((c) => c.cle === cle) || dispo[0];
+    const groupes = [...new Set(dispo.map((c) => c.groupe))];
+    let scores = null;  // candidats ou nuances du scrutin choisi, chargés à la demande
+
+    const ligneCritere = (c, i) => {
+      const k = info(c.cle), permis = sel.unite === 'com' || !k.cle.startsWith('prog:');
+      return `<div class="crit" data-i="${i}">
+        <select class="c-cle">${groupes.map((g) => `<optgroup label="${esc(g)}">${dispo.filter((x) => x.groupe === g && (sel.unite === 'com' || !x.cle.startsWith('prog:'))).map((x) => `<option value="${x.cle}" ${x.cle === c.cle ? 'selected' : ''}>${esc(x.nom)}</option>`).join('')}</optgroup>`).join('')}</select>
+        ${c.cle === 'elec:score' ? `<select class="c-score">${(scores || []).map((s) => `<option value="${esc(s.cle)}" ${s.cle === c.score ? 'selected' : ''}>${esc(s.nom)}</option>`).join('') || '<option value="">Chargement…</option>'}</select>` : ''}
+        ${k.booleen && permis ? '<span class="muted c-fixe">commune bénéficiaire</span>' : `<span class="c-seuil"><select class="c-op"><option value=">=" ${c.op !== '<=' ? 'selected' : ''}>au moins</option><option value="<=" ${c.op === '<=' ? 'selected' : ''}>au plus</option></select>
+          <input class="champ c-val" type="number" step="any" value="${esc(c.valeur ?? '')}" placeholder="seuil"><small class="muted">${esc(k.unite)}</small></span>`}
+        <button class="c-suppr" title="Retirer ce critère" ${sel.criteres.length < 2 ? 'disabled' : ''}>×</button></div>`;
+    };
+    const aElec = () => sel.criteres.some((c) => c.cle.startsWith('elec:'));
+    const formulaire = () => `
+      <div class="sel-zone">Dans <b>${esc(S.info.nom)}</b>, chercher les
+        <select id="sel-unite">${unites.map((u) => `<option value="${u}" ${u === sel.unite ? 'selected' : ''}>${UNITES_LIB[u]}</option>`).join('')}</select> qui remplissent :</div>
+      <div id="sel-crits">${sel.criteres.map(ligneCritere).join('')}</div>
+      ${aElec() ? `<label class="sel-scrutin">Scrutin <select id="sel-scrutin">${S.elections.map((e) => `<option value="${e.id}" ${e.id === sel.election ? 'selected' : ''}>${esc(e.nom)}</option>`).join('')}</select></label>` : ''}
+      <div class="sel-actions"><button class="btn" id="sel-ajout" ${sel.criteres.length >= 8 ? 'disabled' : ''}>+ Ajouter un critère</button>
+        <button class="btn fort" id="sel-go">Rechercher</button></div>
+      <div class="source">Laissez un seuil vide pour afficher l'indicateur en colonne sans filtrer. Pour changer de zone, utilisez la recherche ou le fil d'Ariane en haut du panneau.</div>`;
+
+    contenu.innerHTML = bloc('Recherche par critères', '<div id="sel-form"></div>') + '<div id="sel-res"></div>';
+    const form = $('#sel-form');
+    const chargerScores = async () => {
+      if (!sel.criteres.some((c) => c.cle === 'elec:score') || !sel.election) return;
+      const r = await api(`/api/elections/resultats?election=${sel.election}&level=${S.level}&code=${encodeURIComponent(S.code)}`).catch(() => null);
+      scores = r && !r.vide ? r.candidats.map((x) => ({ cle: x.cle, nom: x.nom })) : [];
+      sel.criteres.forEach((c) => { if (c.cle === 'elec:score' && !scores.find((s) => s.cle === c.score)) { c.score = scores[0] ? scores[0].cle : ''; } });
+      if (jeton === S.jeton) dessiner();
+    };
+    const lire = () => {
+      form.querySelectorAll('.crit').forEach((el) => {
+        const c = sel.criteres[+el.dataset.i]; if (!c) return;
+        c.cle = el.querySelector('.c-cle').value;
+        const op = el.querySelector('.c-op'), val = el.querySelector('.c-val'), sc = el.querySelector('.c-score');
+        if (op) c.op = op.value;
+        if (val) c.valeur = val.value;
+        if (sc) { c.score = sc.value; c.score_nom = sc.selectedOptions[0] ? sc.selectedOptions[0].textContent : ''; }
+      });
+      if ($('#sel-unite')) sel.unite = $('#sel-unite').value;
+      if ($('#sel-scrutin')) sel.election = $('#sel-scrutin').value;
+      if (sel.unite !== 'com') sel.criteres = sel.criteres.filter((c) => !c.cle.startsWith('prog:'));
+      if (!sel.criteres.length) sel.criteres = [{ cle: 'terr:population', op: '>=', valeur: '' }];
+      ecrireSel(sel);
+    };
+    function dessiner() { form.innerHTML = formulaire(); }
+    form.addEventListener('change', (e) => {
+      const avantScrutin = sel.election, avaitScore = sel.criteres.some((c) => c.cle === 'elec:score');
+      lire();
+      if (e.target.matches('.c-cle, #sel-unite, #sel-scrutin')) {
+        dessiner();
+        if (sel.election !== avantScrutin || (!avaitScore && sel.criteres.some((c) => c.cle === 'elec:score')) || (e.target.matches('.c-cle') && e.target.value === 'elec:score' && !scores)) { scores = sel.election !== avantScrutin ? null : scores; chargerScores(); }
+      }
+    });
+    form.addEventListener('click', (e) => {
+      if (e.target.id === 'sel-ajout') { lire(); sel.criteres.push({ cle: 'insee:revenu', op: '>=', valeur: '' }); ecrireSel(sel); dessiner(); }
+      else if (e.target.classList.contains('c-suppr')) { lire(); sel.criteres.splice(+e.target.closest('.crit').dataset.i, 1); ecrireSel(sel); dessiner(); }
+      else if (e.target.id === 'sel-go') { lire(); chercher(); }
+    });
+    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.c-val')) { lire(); chercher(); } });
+    dessiner();
+    chargerScores();
+
+    let tri = { col: -1, sens: -1 }, donnees = null;
+    const fmtCol = (v, f) => (v == null ? '—' : f === 'bool' ? 'oui' : fmtVal(v, f));
+    const rendre = () => {
+      const d = donnees, res = $('#sel-res');
+      const lignes = [...d.lignes];
+      if (tri.col === -2) lignes.sort((a, b) => tri.sens * a.nom.localeCompare(b.nom, 'fr'));
+      else lignes.sort((a, b) => tri.sens * (((tri.col === -1 ? a.population : a.v[tri.col]) ?? -Infinity) - ((tri.col === -1 ? b.population : b.v[tri.col]) ?? -Infinity)));
+      const fleche = (i) => (tri.col === i ? (tri.sens < 0 ? ' ▾' : ' ▴') : '');
+      const max = 300;
+      res.innerHTML = bloc(`${n0(d.total)} ${UNITES_LIB[d.unite]} sur ${n0(d.examines)}`, d.total ? `
+        <div class="table-large"><table class="simple tri"><tr><th data-c="-2">Nom${fleche(-2)}</th><th class="num" data-c="-1">Population${fleche(-1)}</th>
+          ${d.colonnes.map((c, i) => (c.nom === 'Population' ? '' : `<th class="num" data-c="${i}" title="${esc(c.unite)}">${esc(c.nom)}${fleche(i)}</th>`)).join('')}</tr>
+          ${lignes.slice(0, max).map((l) => `<tr class="clic" data-lien="${lien(l.level, l.code)}"><td>${esc(l.nom)}${l.level === 'com' ? ` <small class="muted">${esc(l.code.slice(0, l.code.startsWith('97') ? 3 : 2))}</small>` : ''}</td><td class="num">${n0(l.population)}</td>${l.v.map((x, i) => (d.colonnes[i].nom === 'Population' ? '' : `<td class="num">${fmtCol(x, d.colonnes[i].format)}</td>`)).join('')}</tr>`).join('')}</table></div>
+        ${d.total > max ? `<div class="source">Les ${max} premiers résultats sont affichés ; l'export contient les ${n0(Math.min(d.total, 5000))} premiers par population.</div>` : ''}
+        <div class="source">Chaque résultat est un point sur la carte${d.total > 1500 ? ' (les 1 500 plus peuplés)' : ''}. Cliquez sur un en-tête pour trier, sur une ligne pour ouvrir le territoire.</div>`
+        : '<div class="vide">Aucun territoire ne remplit tous ces critères. Essayez d\'assouplir un seuil.</div>',
+        d.total ? '<button class="btn mini" id="sel-csv">Exporter (CSV)</button>' : '');
+      res.querySelectorAll('th[data-c]').forEach((th) => th.addEventListener('click', () => { const c = +th.dataset.c; tri = { col: c, sens: tri.col === c ? -tri.sens : (c === -2 ? 1 : -1) }; rendre(); }));
+      res.querySelectorAll('tr[data-lien]').forEach((tr) => tr.addEventListener('click', () => { location.hash = tr.dataset.lien; }));
+      if ($('#sel-csv')) $('#sel-csv').addEventListener('click', () => {
+        const q2 = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+        const csv = [['Code', 'Nom', 'Population', ...d.colonnes.map((c) => `${c.nom}${c.unite ? ` (${c.unite})` : ''}`)].map(q2).join(';'),
+          ...lignes.map((l) => [l.code, l.nom, l.population, ...l.v.map((x) => (x == null ? '' : String(x).replace('.', ',')))].map(q2).join(';'))].join('\r\n');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+        a.download = `atlas-${d.unite}-${S.info.nom.replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()}.csv`;
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      });
+    };
+    async function chercher() {
+      const res = $('#sel-res');
+      res.innerHTML = attente;
+      try {
+        const r = await fetch('/api/selection', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ level: S.level, code: S.code, unite: sel.unite, election: aElec() ? sel.election : null, criteres: sel.criteres }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.erreur || `Erreur ${r.status}`);
+        if (jeton !== S.jeton || S.tab !== 'selection') return;
+        donnees = d; tri = { col: -1, sens: -1 };
+        rendre();
+        await quandCarte;
+        const pts = d.lignes.filter((l) => l.lon != null && l.lat != null).slice(0, 1500);
+        map.getSource('points').setData({ type: 'FeatureCollection', features: pts.map((l) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [l.lon, l.lat] },
+          properties: { nom: l.nom, lien: lien(l.level, l.code), adresse: [`${n0(l.population)} habitants`, ...l.v.map((x, i) => (d.colonnes[i].nom === 'Population' ? null : `${d.colonnes[i].nom} : ${fmtCol(x, d.colonnes[i].format)}`)).filter(Boolean)].join(' · ') } })) });
+      } catch (e) { res.innerHTML = `<div class="bloc erreur">Recherche impossible : ${esc(e.message)}</div>`; }
+    }
+    if (sel.criteres.some((c) => c.valeur !== '' && c.valeur != null) || sel.criteres.some((c) => info(c.cle).booleen)) chercher();
+  }
+
+  const RENDUS = { selection: ongletSelection, synthese: ongletSynthese, insee: ongletInsee, comparer: ongletComparer, elections: ongletElections, elus: ongletElus, economie: ongletEconomie, finances: ongletFinances, foncier: ongletFoncier, services: ongletServices, securite: ongletSecurite, aides: ongletAides };
   async function rendreOnglet() {
     nettoyerGraphiques();
     const jeton = S.jeton;
-    if (carteProte && S.tab !== 'economie') map.getSource('points').setData(VIDE);
+    if (carteProte && !['economie', 'selection'].includes(S.tab)) map.getSource('points').setData(VIDE);
     try { await RENDUS[S.tab](jeton); } catch (e) {
       if (jeton === S.jeton) contenu.innerHTML = `<div class="bloc erreur">Impossible de charger ces données : ${esc(e.message)}</div>`;
     }
@@ -1375,7 +1506,7 @@
     const metricAvant = S.metric;
     if (S.metricAuto) S.metric = tab === 'elections' ? 'gagnant' : 'aucun';
     if (!nouveau) {
-      rendreOnglets();
+      rendreOnglets(); majLienFiche();
       if (S.metric !== metricAvant) { rendreSelecteurs(); majCarte(); }
       return rendreOnglet();
     }

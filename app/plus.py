@@ -472,15 +472,15 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
         zt = zone_demandee(level)
         if sql is None and zt == "epci":  # salaire publié à l'échelle des intercommunalités
             w, p = zone_filtre(zt, level, code)
-            rows = q(f"select code, v from plus.salaires where niveau = 'EPCI' and sexe = '_T' and pcs = '_T' and code in "
-                     f"(select z.epci from plus.zonage z where {w})", p)
+            w = "true" if level == "fr" else f"code in (select epci from plus.zonage where {'zreg' if level == 'reg' else 'zdep'} = ?)"
+            rows = q(f"select code, v from plus.salaires where niveau = 'EPCI' and sexe = '_T' and pcs = '_T' and {w}", p)
             return jsonify({**base, "valeurs": {r["code"]: {"v": round(r["v"])} for r in rows}})
         if sql is None:  # salaire : moyenne non additive, lue au niveau publié par l'INSEE
             if zt:
                 return jsonify({**base, "valeurs": {}, "note": "Indicateur non disponible pour ce découpage."})
             if par_circo:
                 return jsonify({**base, "valeurs": {}, "note": "Indicateur non disponible à l'échelle des circonscriptions."})
-            if level in ("fr", "reg"):
+            if level in ("fr", "reg") and a.get("unite") != "com":
                 w, p = ("true", []) if level == "fr" else ("code in (select code from departements where reg = ?)", [code])
                 niveau = "DEP"
             else:
@@ -497,7 +497,7 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
                     "dep": ("k.circo like ? and length(k.circo) = ?", [code + "%", len(code) + 2])}[level]
         else:
             jointure = ""
-            cle_sql = "c.dep" if level in ("fr", "reg") else "s.com"
+            cle_sql = "c.dep" if level in ("fr", "reg") and a.get("unite") != "com" else "s.com"
             w, p = {"fr": ("true", []), "reg": ("c.reg = ?", [code]), "dep": ("c.dep = ?", [code]), "epci": ("c.epci = ?", [code]),
                     "circo": ("s.com in (select com from com_circo where circo = ?)", [code])}[level]
         rows = q(f"with s as ({sql}) select {cle_sql} code, sum(s.num) n, sum(s.den) d from s join communes c on c.code = s.com "

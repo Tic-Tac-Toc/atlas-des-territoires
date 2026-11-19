@@ -465,7 +465,7 @@ def api_carte():
     if level == "bv":
         level, code = "com", code.split("_")[0]
     fine = level == "com"
-    col = "bv" if fine else ("dep" if level in ("fr", "reg") else "com")
+    col = "bv" if fine else ("dep" if level in ("fr", "reg") and a.get("unite") != "com" else "com")
     par_circo = a.get("decoupage") == "circo" and level in ("fr", "reg", "dep")
     if par_circo:
         col = "circo"
@@ -957,6 +957,127 @@ def _filtre_communes_insee(level, code):
 
 insee.register(app, q, q1, _filtre_communes_insee)
 PLUS_OK = plus.register(app, _con, q, q1, _communes_du_territoire, ARR, ROOT / "data" / "plus.duckdb")
+
+
+# --------------------------------------------------------------------------
+# Recherche par critères : territoires d'une zone qui remplissent plusieurs conditions
+# --------------------------------------------------------------------------
+UNITES = {"fr": ["com", "epci", "dep"], "reg": ["com", "epci", "dep"], "dep": ["com", "epci"], "epci": ["com"], "circo": ["com"]}
+_UNITE_FMT = {"pct": "%", "pct2": "% par an", "eur": "€", "nb": "", "dec": ""}
+
+
+def _criteres_disponibles():
+    out = [{"cle": "terr:population", "nom": "Population", "unite": "habitants", "groupe": "Territoire"},
+           {"cle": "terr:densite", "nom": "Densité", "unite": "hab./km²", "groupe": "Territoire"}]
+    out.append({"cle": "insee:evol_pop", "nom": "Évolution annuelle de la population", "unite": "% par an",
+                "groupe": "Population et société (INSEE)"})
+    out += [{"cle": f"insee:{k}", "nom": v[0], "unite": {"eur": "€", "nb": "pour 100 actifs"}.get(v[1], "%"),
+             "groupe": "Population et société (INSEE)"} for k, v in insee.INDICATEURS.items()]
+    if PLUS_OK:
+        out += [{"cle": f"plus:{k}", "nom": v[0], "unite": re.sub(r",? ?\{\w+\}", "", v[2]).replace(" en ", " ").strip(),
+                 "groupe": "Services, sécurité, économie"} for k, v in plus.CARTES.items()]
+    out += [{"cle": "elec:abstention", "nom": "Abstention", "unite": "% des inscrits", "groupe": "Élections (scrutin choisi)"},
+            {"cle": "elec:score", "nom": "Score d'un candidat ou d'une nuance", "unite": "% des exprimés",
+             "groupe": "Élections (scrutin choisi)"}]
+    out += [{"cle": f"prog:{k}", "nom": v[0], "unite": "", "groupe": "Programmes de l'ANCT (communes)", "booleen": True}
+            for k, v in POINTS.items()]
+    return out
+
+
+@app.get("/api/selection/criteres")
+def api_selection_criteres():
+    return jsonify({"criteres": _criteres_disponibles(), "unites": UNITES})
+
+
+def _valeurs_critere(c, level, code, unite, election):
+    """{code d'unité: valeur} pour un critère, en réutilisant les calculs des cartes."""
+    famille, _, cle = c["cle"].partition(":")
+    par = {"level": level, "code": code}
+    if unite == "epci":
+        par["decoupage"] = "epci"
+    elif unite == "com":
+        par["unite"] = "com"
+    if famille == "terr":
+        w, p = _communes_du_territoire(level, code)
+        g = {"com": "code", "dep": "dep", "epci": "epci"}[unite]
+        if unite == "epci":  # intercommunalités entières dès qu'une commune est dans la zone
+            w, p = f"epci in (select epci from communes where {w})", p
+        expr = "sum(population)" if cle == "population" else "100 * sum(population) / nullif(sum(surface), 0)"  # surface en hectares
+        return {r["k"]: r["v"] for r in q(f"select {g} k, {expr} v from communes where {w} and not {ARR} group by 1", p)
+                if r["k"] and r["v"] is not None}, "nb"
+    if famille == "prog":
+        if cle not in POINTS or unite != "com":
+            abort(400, "critère de programme réservé aux communes")
+        w, p = _communes_du_territoire(level, code, "insee_com")
+        return {r["k"]: 1 for r in q(f"select insee_com k from {_anct()} x where {w} and {cle} is not null "
+                                     f"and {cle} not in ('0', '')", p)}, "bool"
+    with app.test_client() as cl:
+        if famille == "elec":
+            if not election:
+                abort(400, "scrutin manquant")
+            par.update({"election": election, "metric": cle})
+            if cle == "score":
+                par["cle"] = c.get("score", "")
+            d = cl.get("/api/elections/carte", query_string=par).get_json() or {}
+            return {k: v["v"] for k, v in (d.get("valeurs") or {}).items()}, "pct"
+        if famille in ("insee", "plus"):
+            par["cle"] = cle
+            d = cl.get(f"/api/{famille}/carte", query_string=par).get_json() or {}
+            return {k: v["v"] for k, v in (d.get("valeurs") or {}).items()}, d.get("format", "pct")
+    abort(400, "critère inconnu")
+
+
+@app.post("/api/selection")
+def api_selection():
+    b = request.get_json(silent=True) or {}
+    level, code, unite = b.get("level", "fr"), str(b.get("code", "fr")), b.get("unite", "com")
+    election = b.get("election")
+    crits = [c for c in (b.get("criteres") or []) if isinstance(c, dict) and c.get("cle")][:8]
+    if level not in UNITES or unite not in UNITES[level] or not _CODE.match(code) or (election and not _ELECTION.match(election)):
+        abort(400, "paramètres invalides")
+    connus = {c["cle"]: c for c in _criteres_disponibles()}
+    if not crits or any(c["cle"] not in connus for c in crits):
+        abort(400, "critère inconnu")
+    # Unités de la zone : nom, population, point de repère pour la carte
+    w, p = _communes_du_territoire(level, code)
+    if unite == "com":
+        unites = q(f"select code, nom, population, lon, lat from communes where {w} and not {ARR}", p)
+    else:
+        col, table = ("epci", "epcis") if unite == "epci" else ("dep", "departements")
+        # sous-requête sur la table non aliasée : intercommunalités entières, départements de la zone
+        portee = f"c.{col} in (select {col} from communes where {w})"
+        unites = q(f"""select c.{col} code, any_value(t.nom) nom, sum(c.population) population,
+                              sum(c.lon * c.population) / nullif(sum(c.population) filter (where c.lon is not null), 0) lon,
+                              sum(c.lat * c.population) / nullif(sum(c.population) filter (where c.lat is not null), 0) lat
+                       from communes c join {table} t on t.code = c.{col} where {portee} and not {ARR.replace('code', 'c.code')}
+                       group by 1""", p)
+    colonnes, vals = [], []
+    for c in crits:
+        v, fmt = _valeurs_critere(c, level, code, unite, election)
+        vals.append(v)
+        nom = connus[c["cle"]]["nom"]
+        if c["cle"] == "elec:score":
+            nom = f"Score : {c.get('score_nom') or c.get('score') or ''}"[:60]
+        colonnes.append({"nom": nom, "unite": connus[c["cle"]]["unite"], "format": fmt})
+
+    def garde(x, c):
+        if x is None:
+            return False
+        if connus[c["cle"]].get("booleen"):
+            return True
+        try:
+            s = float(c.get("valeur"))
+        except (TypeError, ValueError):
+            return True  # critère sans seuil : sert de colonne d'information
+        return x >= s if c.get("op", ">=") == ">=" else x <= s
+    lignes = []
+    for u in unites:
+        vs = [v.get(u["code"]) for v in vals]
+        if all(garde(x, c) for x, c in zip(vs, crits)):
+            lignes.append({"code": u["code"], "level": unite, "nom": u["nom"], "population": u["population"],
+                           "lon": u["lon"], "lat": u["lat"], "v": vs})
+    lignes.sort(key=lambda r: -(r["population"] or 0))
+    return jsonify({"total": len(lignes), "examines": len(unites), "unite": unite, "colonnes": colonnes, "lignes": lignes[:5000]})
 
 
 @app.get("/api/meta")

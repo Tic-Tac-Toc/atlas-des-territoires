@@ -201,7 +201,10 @@ def register(app, q, q1, filtre_communes):
         if zt:  # somme des communes de chaque zone
             niveau, cle_sql, jointure = "COM", f"z.{zt}", "join plus.zonage z on z.zcom = insee.code"
             w, p = zone_filtre(zt, level, code)
-            if cle in INDICATEURS and INDICATEURS[cle][3] is None:
+            if zt == "epci":  # niveau publié par l'INSEE : valeurs exactes, médianes comprises
+                niveau, cle_sql, jointure = "EPCI", "code", ""
+                w = "true" if level == "fr" else f"code in (select epci from plus.zonage where {'zreg' if level == 'reg' else 'zdep'} = ?)"
+            elif cle in INDICATEURS and INDICATEURS[cle][3] is None:
                 return jsonify({"metric": "insee", "valeurs": {}, "titre": INDICATEURS[cle][0], "unite": "",
                                 "note": "Indicateur publié seulement par commune et département : non disponible pour ce découpage."})
         elif par_circo:  # pas de niveau INSEE : somme des communes rattachées à chaque circonscription
@@ -211,6 +214,9 @@ def register(app, q, q1, filtre_communes):
             if cle in INDICATEURS and INDICATEURS[cle][3] is None:
                 return jsonify({"metric": "insee", "valeurs": {}, "titre": INDICATEURS[cle][0], "unite": "",
                                 "note": "Indicateur non disponible à l'échelle des circonscriptions."})
+        elif level in ("fr", "reg") and a.get("unite") == "com":
+            niveau = "COM"
+            w, p = ("true", []) if level == "fr" else ("code in (select code from communes where reg = ?)", [code])
         elif level in ("fr", "reg"):
             niveau = "DEP"
             w, p = ("true", []) if level == "fr" else ("code in (select code from departements where reg = ?)", [code])

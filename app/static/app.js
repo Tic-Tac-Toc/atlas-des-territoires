@@ -612,7 +612,7 @@
     const insee = S.level === 'bv' ? [] : S.indicateurs;
     m.innerHTML = '<option value="aucun">Limites et repères</option>' +
       (insee.length ? `<optgroup label="Population et société (INSEE)">${insee.map((i) => `<option value="insee:${i.cle}">${esc(i.nom)}</option>`).join('')}</optgroup>` : '') +
-      (insee.length && S.indicPlus.length ? `<optgroup label="Services, sécurité, économie">${S.indicPlus.map((i) => `<option value="plus:${i.cle}">${esc(i.nom)}</option>`).join('')}</optgroup>` : '') +
+      (insee.length ? [...new Set(S.indicPlus.map((i) => i.groupe || 'Services, sécurité, économie'))].map((g) => `<optgroup label="${esc(g)}">${S.indicPlus.filter((i) => (i.groupe || 'Services, sécurité, économie') === g).map((i) => `<option value="plus:${i.cle}">${esc(i.nom)}</option>`).join('')}</optgroup>`).join('') : '') +
       (S.elections.length ? `<optgroup label="Élections"><option value="gagnant">Candidat ou nuance en tête</option><option value="abstention">Abstention</option>` +
         (S.metric === 'score' ? `<option value="score" selected>Score : ${esc(S.cleNom || S.cle)}</option>` : '') + '</optgroup>' : '');
     m.value = S.metric;
@@ -1009,7 +1009,7 @@
     syn.forEach((d) => d && d.indicateurs.forEach((k) => { if (!indSyn.find((x) => x.cle === k.cle)) indSyn.push(k); }));
     [...new Set(indSyn.map((k) => k.groupe))].forEach((g) => {
       h += bloc(esc(g), table(indSyn.filter((k) => k.groupe === g).map((k) => ligne(k.nom, syn.map((d) => { const x = d && d.indicateurs.find((y) => y.cle === k.cle); return x ? x.valeur : null; }), (v) => fmtSyn(v, k.format)))) +
-        `<div class="source">${{ Services: 'DREES 2024, INSEE (équipements 2025), ANCT.', 'Sécurité et risques': 'Ministère de l\'Intérieur (faits enregistrés en 2025), base GASPAR.', "Aides de l'État": 'DGCL et ministère de la Transition écologique.', Économie: 'INSEE (créations 2025, salaires 2024).' }[g] || ''} La valeur la plus élevée de chaque ligne est en gras.</div>`);
+        `<div class="source">${{ Services: 'DREES 2024, INSEE (équipements 2025), ANCT.', 'Sécurité et risques': 'Ministère de l\'Intérieur (faits enregistrés en 2025), base GASPAR.', "Aides de l'État": 'DGCL et ministère de la Transition écologique.', Économie: 'INSEE (créations 2025, salaires 2024).', 'Finances des communes': 'OFGL, comptes consolidés des communes (budgets principaux et annexes).' }[g] || ''} La valeur la plus élevée de chaque ligne est en gras.</div>`);
     });
     if (valides.length) {
       const ordre = [];
@@ -1367,7 +1367,7 @@
     const dispo = S.critDispo.criteres, unites = S.critDispo.unites[S.level] || ['com'];
     const sel = lireSel();
     if (!unites.includes(sel.unite)) sel.unite = unites[0];
-    if (!Array.isArray(sel.criteres) || !sel.criteres.length) sel.criteres = [{ cle: 'terr:population', op: '>=', valeur: '' }];
+    if (!Array.isArray(sel.criteres) || !sel.criteres.length) sel.criteres = [{ cle: 'terr:population', op: '>=', valeur: '' }, { cle: 'plus:fin_epargne', op: '>=', valeur: '' }];
     if (!S.elections.find((e) => e.id === sel.election)) sel.election = S.election;
     const info = (cle) => dispo.find((c) => c.cle === cle) || dispo[0];
     const groupes = [...new Set(dispo.map((c) => c.groupe))];
@@ -1378,19 +1378,20 @@
       return `<div class="crit" data-i="${i}">
         <select class="c-cle">${groupes.map((g) => `<optgroup label="${esc(g)}">${dispo.filter((x) => x.groupe === g && (sel.unite === 'com' || !x.cle.startsWith('prog:'))).map((x) => `<option value="${x.cle}" ${x.cle === c.cle ? 'selected' : ''}>${esc(x.nom)}</option>`).join('')}</optgroup>`).join('')}</select>
         ${c.cle === 'elec:score' ? `<select class="c-score">${(scores || []).map((s) => `<option value="${esc(s.cle)}" ${s.cle === c.score ? 'selected' : ''}>${esc(s.nom)}</option>`).join('') || '<option value="">Chargement…</option>'}</select>` : ''}
-        ${k.booleen && permis ? '<span class="muted c-fixe">commune bénéficiaire</span>' : `<span class="c-seuil"><select class="c-op"><option value=">=" ${c.op !== '<=' ? 'selected' : ''}>au moins</option><option value="<=" ${c.op === '<=' ? 'selected' : ''}>au plus</option></select>
-          <input class="champ c-val" type="number" step="any" value="${esc(c.valeur ?? '')}" placeholder="seuil"><small class="muted">${esc(k.unite)}</small></span>`}
+        ${k.booleen && permis ? '<span class="muted c-fixe">commune bénéficiaire</span>' : `<span class="c-seuil"><select class="c-op"><option value=">=" ${!['<=', 'entre'].includes(c.op) ? 'selected' : ''}>au moins</option><option value="<=" ${c.op === '<=' ? 'selected' : ''}>au plus</option><option value="entre" ${c.op === 'entre' ? 'selected' : ''}>entre</option></select>
+          <input class="champ c-val" type="number" step="any" value="${esc(c.valeur ?? '')}" placeholder="${c.op === 'entre' ? 'min' : 'seuil'}">${c.op === 'entre' ? `<span class="muted">et</span><input class="champ c-val2" type="number" step="any" value="${esc(c.valeur2 ?? '')}" placeholder="max">` : ''}<small class="muted">${esc(k.unite)}</small></span>`}
         <button class="c-suppr" title="Retirer ce critère" ${sel.criteres.length < 2 ? 'disabled' : ''}>×</button></div>`;
     };
     const aElec = () => sel.criteres.some((c) => c.cle.startsWith('elec:'));
     const formulaire = () => `
       <div class="sel-zone">Dans <b>${esc(S.info.nom)}</b>, chercher les
-        <select id="sel-unite">${unites.map((u) => `<option value="${u}" ${u === sel.unite ? 'selected' : ''}>${UNITES_LIB[u]}</option>`).join('')}</select> qui remplissent :</div>
+        <select id="sel-unite">${unites.map((u) => `<option value="${u}" ${u === sel.unite ? 'selected' : ''}>${UNITES_LIB[u]}</option>`).join('')}</select> qui remplissent
+        <select id="sel-mode"><option value="et" ${sel.mode !== 'ou' ? 'selected' : ''}>tous les critères</option><option value="ou" ${sel.mode === 'ou' ? 'selected' : ''}>au moins un des critères</option></select> :</div>
       <div id="sel-crits">${sel.criteres.map(ligneCritere).join('')}</div>
       ${aElec() ? `<label class="sel-scrutin">Scrutin <select id="sel-scrutin">${S.elections.map((e) => `<option value="${e.id}" ${e.id === sel.election ? 'selected' : ''}>${esc(e.nom)}</option>`).join('')}</select></label>` : ''}
       <div class="sel-actions"><button class="btn" id="sel-ajout" ${sel.criteres.length >= 8 ? 'disabled' : ''}>+ Ajouter un critère</button>
         <button class="btn fort" id="sel-go">Rechercher</button></div>
-      <div class="source">Laissez un seuil vide pour afficher l'indicateur en colonne sans filtrer. Pour changer de zone, utilisez la recherche ou le fil d'Ariane en haut du panneau.</div>`;
+      <div class="source">Ajoutez autant de critères que nécessaire (huit au plus) ; « entre » fixe une fourchette. Laissez un seuil vide pour afficher l'indicateur en colonne sans filtrer. Pour changer de zone, utilisez la recherche ou le fil d'Ariane en haut du panneau.</div>`;
 
     contenu.innerHTML = bloc('Recherche par critères', '<div id="sel-form"></div>') + '<div id="sel-res"></div>';
     const form = $('#sel-form');
@@ -1408,9 +1409,11 @@
         const op = el.querySelector('.c-op'), val = el.querySelector('.c-val'), sc = el.querySelector('.c-score');
         if (op) c.op = op.value;
         if (val) c.valeur = val.value;
+        const val2 = el.querySelector('.c-val2'); c.valeur2 = val2 ? val2.value : (c.op === 'entre' ? c.valeur2 : '');
         if (sc) { c.score = sc.value; c.score_nom = sc.selectedOptions[0] ? sc.selectedOptions[0].textContent : ''; }
       });
       if ($('#sel-unite')) sel.unite = $('#sel-unite').value;
+      if ($('#sel-mode')) sel.mode = $('#sel-mode').value;
       if ($('#sel-scrutin')) sel.election = $('#sel-scrutin').value;
       if (sel.unite !== 'com') sel.criteres = sel.criteres.filter((c) => !c.cle.startsWith('prog:'));
       if (!sel.criteres.length) sel.criteres = [{ cle: 'terr:population', op: '>=', valeur: '' }];
@@ -1420,7 +1423,7 @@
     form.addEventListener('change', (e) => {
       const avantScrutin = sel.election, avaitScore = sel.criteres.some((c) => c.cle === 'elec:score');
       lire();
-      if (e.target.matches('.c-cle, #sel-unite, #sel-scrutin')) {
+      if (e.target.matches('.c-cle, .c-op, #sel-unite, #sel-scrutin')) {
         dessiner();
         if (sel.election !== avantScrutin || (!avaitScore && sel.criteres.some((c) => c.cle === 'elec:score')) || (e.target.matches('.c-cle') && e.target.value === 'elec:score' && !scores)) { scores = sel.election !== avantScrutin ? null : scores; chargerScores(); }
       }
@@ -1430,7 +1433,7 @@
       else if (e.target.classList.contains('c-suppr')) { lire(); sel.criteres.splice(+e.target.closest('.crit').dataset.i, 1); ecrireSel(sel); dessiner(); }
       else if (e.target.id === 'sel-go') { lire(); chercher(); }
     });
-    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.c-val')) { lire(); chercher(); } });
+    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.c-val, .c-val2')) { lire(); chercher(); } });
     dessiner();
     chargerScores();
 
@@ -1468,7 +1471,7 @@
       res.innerHTML = attente;
       try {
         const r = await fetch('/api/selection', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ level: S.level, code: S.code, unite: sel.unite, election: aElec() ? sel.election : null, criteres: sel.criteres }) });
+          body: JSON.stringify({ level: S.level, code: S.code, unite: sel.unite, mode: sel.mode || 'et', election: aElec() ? sel.election : null, criteres: sel.criteres }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.erreur || `Erreur ${r.status}`);
         if (jeton !== S.jeton || S.tab !== 'selection') return;
@@ -1480,7 +1483,7 @@
           properties: { nom: l.nom, lien: lien(l.level, l.code), adresse: [`${n0(l.population)} habitants`, ...l.v.map((x, i) => (d.colonnes[i].nom === 'Population' ? null : `${d.colonnes[i].nom} : ${fmtCol(x, d.colonnes[i].format)}`)).filter(Boolean)].join(' · ') } })) });
       } catch (e) { res.innerHTML = `<div class="bloc erreur">Recherche impossible : ${esc(e.message)}</div>`; }
     }
-    if (sel.criteres.some((c) => c.valeur !== '' && c.valeur != null) || sel.criteres.some((c) => info(c.cle).booleen)) chercher();
+    if (sel.criteres.some((c) => (c.valeur !== '' && c.valeur != null) || (c.valeur2 !== '' && c.valeur2 != null)) || sel.criteres.some((c) => info(c.cle).booleen)) chercher();
   }
 
   const RENDUS = { selection: ongletSelection, synthese: ongletSynthese, insee: ongletInsee, comparer: ongletComparer, elections: ongletElections, elus: ongletElus, economie: ongletEconomie, finances: ongletFinances, foncier: ongletFoncier, services: ongletServices, securite: ongletSecurite, aides: ongletAides };

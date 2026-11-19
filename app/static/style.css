@@ -324,3 +324,6 @@ table.simple.tri th { cursor: pointer; white-space: normal; vertical-align: bott
 table.simple.tri th:hover { color: var(--encre); }
 #btn-selection.actif { background: var(--accent-doux); border-color: var(--accent); color: var(--accent); }
 @media (max-width: 640px) { #btn-selection { order: 2; } }
+.crit .c-val2 { width: 80px; padding: 5px 8px; }
+.crit .c-seuil { flex-wrap: wrap; }
+#sel-mode { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--trait); border-radius: 8px; background: #fff; }

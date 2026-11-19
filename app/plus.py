@@ -93,6 +93,38 @@ CARTES = {
 }
 
 
+def _fin(num, den=None, positif=False):
+    """Agrégat des comptes communaux rapporté à la population ou à un autre agrégat (SQL « com, num, den »)."""
+    n = f"sum(montant) filter (where agregat = '{num}')".replace("d'é", "d''é")
+    d = "max(pop)" if den is None else f"sum(montant) filter (where agregat = '{den}')"
+    if positif:  # une épargne nulle ou négative ne permet pas de calculer une durée de désendettement
+        d = f"nullif(greatest({d}, 0), 0)"
+    return f"select code com, {n} num, {d} den from plus.finances group by 1"
+
+
+_F = ("#0b7285", "OFGL {finances}")
+FINANCES = {
+    "fin_epargne": ("Épargne brute des communes", "eur", "euros par habitant", *_F, _fin("Epargne brute"), 1),
+    "fin_taux_epargne": ("Taux d'épargne brute des communes", "pct", "en % des recettes de fonctionnement", *_F,
+                         _fin("Epargne brute", "Recettes de fonctionnement"), 100),
+    "fin_epargne_nette": ("Épargne nette des communes", "eur", "euros par habitant", *_F, _fin("Epargne nette"), 1),
+    "fin_dette": ("Encours de dette des communes", "eur", "euros par habitant", *_F, _fin("Encours de dette"), 1),
+    "fin_desendettement": ("Capacité de désendettement des communes", "dec", "années d'épargne brute", *_F,
+                           _fin("Encours de dette", "Epargne brute", positif=True), 1),
+    "fin_recettes": ("Recettes de fonctionnement des communes", "eur", "euros par habitant", *_F,
+                     _fin("Recettes de fonctionnement"), 1),
+    "fin_depenses": ("Dépenses de fonctionnement des communes", "eur", "euros par habitant", *_F,
+                     _fin("Dépenses de fonctionnement"), 1),
+    "fin_personnel": ("Frais de personnel des communes", "pct", "en % des dépenses de fonctionnement", *_F,
+                      _fin("Frais de personnel", "Dépenses de fonctionnement"), 100),
+    "fin_equipement": ("Dépenses d'équipement des communes", "eur", "euros par habitant", *_F, _fin("Dépenses d'équipement"), 1),
+    "fin_impots": ("Impôts locaux des communes", "eur", "euros par habitant", *_F, _fin("Impôts locaux"), 1),
+    "fin_annuite": ("Annuité de la dette des communes", "eur", "euros par habitant", *_F, _fin("Annuité de la dette"), 1),
+    "fin_roulement": ("Fonds de roulement des communes", "eur", "euros par habitant", *_F, _fin("Fonds de roulement"), 1),
+}
+CARTES.update(FINANCES)
+
+
 def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
     ok = False
     if chemin.exists():
@@ -263,6 +295,17 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
             wv, pv = filtre_aides(level, code, "fv")
             add("Aides de l'État", "fonds_vert", f"Fonds vert {MILL['fv']}, par habitant",
                 (q1(f"select sum(montant) n from plus.fv where {wv}", pv)["n"] or 0) / pop, "eur")
+        f = {r["agregat"]: r["m"] for r in q(f"select agregat, sum(montant) m from plus.finances where {wc} group by 1", pc_)}
+        fp = (q1(f"select sum(pop) n from (select code, max(pop) pop from plus.finances where {wc} group by 1)", pc_) or {}).get("n")
+        if fp and f:
+            eb, dette, rf = f.get("Epargne brute"), f.get("Encours de dette"), f.get("Recettes de fonctionnement")
+            add("Finances des communes", "fin_epargne", "Épargne brute par habitant", eb / fp if eb is not None else None, "eur")
+            add("Finances des communes", "fin_taux_epargne", "Taux d'épargne brute", 100 * eb / rf if eb is not None and rf else None, "pct")
+            add("Finances des communes", "fin_dette", "Encours de dette par habitant", dette / fp if dette is not None else None, "eur")
+            add("Finances des communes", "fin_desendettement", "Capacité de désendettement (années)",
+                dette / eb if dette is not None and eb and eb > 0 else None, "dec1")
+            add("Finances des communes", "fin_equipement", "Dépenses d'équipement par habitant",
+                f.get("Dépenses d'équipement", 0) / fp, "eur")
         if level == "circo":
             src, ps = "niveau = 'COM' and code in (select com from com_circo where circo = ?)", [code]
         else:
@@ -456,7 +499,8 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
     # ------------------------------------------------------------------- carte
     @app.get("/api/plus/indicateurs")
     def api_plus_indicateurs():
-        return jsonify([{"cle": k, "nom": v[0]} for k, v in CARTES.items()] if ok else [])
+        return jsonify([{"cle": k, "nom": v[0], "groupe": "Finances des communes" if k in FINANCES else "Services, sécurité, économie"}
+                        for k, v in CARTES.items()] if ok else [])
 
     @app.get("/api/plus/carte")
     def api_plus_carte():

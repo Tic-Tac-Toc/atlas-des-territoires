@@ -975,7 +975,8 @@ def _criteres_disponibles():
              "groupe": "Population et société (INSEE)"} for k, v in insee.INDICATEURS.items()]
     if PLUS_OK:
         out += [{"cle": f"plus:{k}", "nom": v[0], "unite": re.sub(r",? ?\{\w+\}", "", v[2]).replace(" en ", " ").strip(),
-                 "groupe": "Services, sécurité, économie"} for k, v in plus.CARTES.items()]
+                 "groupe": "Finances des communes" if k in plus.FINANCES else "Services, sécurité, économie"}
+                for k, v in plus.CARTES.items()]
     out += [{"cle": "elec:abstention", "nom": "Abstention", "unite": "% des inscrits", "groupe": "Élections (scrutin choisi)"},
             {"cle": "elec:score", "nom": "Score d'un candidat ou d'une nuance", "unite": "% des exprimés",
              "groupe": "Élections (scrutin choisi)"}]
@@ -1065,15 +1066,30 @@ def api_selection():
             return False
         if connus[c["cle"]].get("booleen"):
             return True
-        try:
-            s = float(c.get("valeur"))
-        except (TypeError, ValueError):
+        def nombre(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+        s, s2 = nombre(c.get("valeur")), nombre(c.get("valeur2"))
+        if c.get("op") == "entre":
+            return (s is None or x >= s) and (s2 is None or x <= s2)
+        if s is None:
             return True  # critère sans seuil : sert de colonne d'information
         return x >= s if c.get("op", ">=") == ">=" else x <= s
+
+    def filtrant(c):
+        return connus[c["cle"]].get("booleen") or any(str(c.get(k) or "").strip() for k in ("valeur", "valeur2"))
+    au_moins_un = b.get("mode") == "ou"
+    actifs = [i for i, c in enumerate(crits) if filtrant(c)]
     lignes = []
     for u in unites:
         vs = [v.get(u["code"]) for v in vals]
-        if all(garde(x, c) for x, c in zip(vs, crits)):
+        if au_moins_un and actifs:  # au moins un des critères porteurs d'un seuil
+            retenu = any(garde(vs[i], crits[i]) for i in actifs)
+        else:
+            retenu = all(garde(x, c) for x, c in zip(vs, crits))
+        if retenu:
             lignes.append({"code": u["code"], "level": unite, "nom": u["nom"], "population": u["population"],
                            "lon": u["lon"], "lat": u["lat"], "v": vs})
     lignes.sort(key=lambda r: -(r["population"] or 0))

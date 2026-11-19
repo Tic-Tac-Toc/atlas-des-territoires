@@ -36,6 +36,10 @@ SNCF = "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets"
 OFGL = "https://data.ofgl.fr/api/explore/v2.1/catalog/datasets"
 UA = {"User-Agent": "atlas-territoires/1.0"}
 
+AGREGATS_FIN = ["Recettes de fonctionnement", "Dépenses de fonctionnement", "Epargne brute", "Epargne nette",
+                "Dépenses d'équipement", "Encours de dette", "Frais de personnel", "Impôts locaux", "Annuité de la dette",
+                "Fonds de roulement"]
+
 # Chaque fichier est décrit par : une adresse stable ; ("dg", id du jeu data.gouv, motif) pour prendre la ressource la
 # plus récente dont l'adresse correspond au motif ; ("dgn", id, motif avec l'année, préfixe) pour un fichier par année ;
 # ("insee", jeu Melodi) pour le dernier millésime publié. Un nouveau millésime est donc pris sans modifier le script.
@@ -75,6 +79,10 @@ FICHIERS = {
         "where": "variable in ('Montant DGF','Montant Dotation intercommunalité','Montant Dotation de compensation','Population DGF')"}),
     "dgf_dep.csv": OFGL + "/dotations-departements/exports/csv?" + urlencode({
         "select": "exercice,code_departement,population,variable,valeur", "where": "categorie='DGF' and unite='euros'"}),
+    # comptes consolidés des communes : les deux derniers exercices publiés (le plus récent est retenu par commune)
+    "finances_communes.csv": OFGL + "/ofgl-base-communes-consolidee/exports/csv?" + urlencode({
+        "select": "exer,insee,agregat,montant,ptot",
+        "where": f"exer >= date'{datetime.date.today().year - 2}' and agregat in (" + ",".join(f'"{a}"' for a in AGREGATS_FIN) + ")"}),
     "zonages.zip": ("annee", "https://www.insee.fr/fr/statistiques/fichier/7671844/table-appartenance-geo-communes-{annee}.zip"),
 }
 NIVEAUX = "('COM', 'EPCI', 'DEP', 'REG', 'FRANCE')"
@@ -150,7 +158,9 @@ def telecharger(forcer=False):
                         shutil.rmtree(X / fichier[:-4])  # l'archive a changé : on réextraira
             except Exception as e:  # une source en panne ne bloque pas la mise à jour des autres
                 print(f"  ! {fichier} : échec ({e}) — version précédente conservée", flush=True)
-    (RAW / "infos.json").write_text(json.dumps(INFOS))
+    f = RAW / "infos.json"  # on garde les précisions des fichiers dont l'adresse n'a pas pu être résolue cette fois-ci
+    anciennes = json.loads(f.read_text()) if f.exists() else {}
+    f.write_text(json.dumps({**anciennes, **INFOS}))
 
 
 def extraire(nom):
@@ -369,6 +379,12 @@ def build():
         union all select distinct 'dep', code_departement, cast(exercice as integer), 'pop', {num('population')}
                   from read_csv_auto('{R}dgf_dep.csv', all_varchar=true, delim=';')""")
 
+    # ---- Comptes des communes (OFGL) : dernier exercice disponible pour chaque commune
+    etape("finances", f"""create table finances as
+        select insee code, cast(exer as integer) annee, agregat, sum({num('montant')}) montant, max({num('ptot')}) pop
+        from read_csv_auto('{R}finances_communes.csv', all_varchar=true, delim=';') where insee is not null
+        group by 1, 2, 3 qualify annee = max(annee) over (partition by code)""")
+
     # ---- Zonages : rattachement de chaque commune aux découpages supra-communaux (INSEE)
     fz = un(extraire("zonages") / "*.xlsx")
 
@@ -412,6 +428,7 @@ def build():
         ("hlm", "Taux de logements sociaux", "Caisse des Dépôts (RPLS)", "extraction du " + maj("hlm.csv")),
         ("gares", "Gares et fréquentation", "SNCF", col_voy[-4:]),
         ("dgf", "Dotation globale de fonctionnement", "OFGL d'après la DGCL", periode("dgf")),
+        ("finances", "Comptes consolidés des communes", "OFGL", an("select mode(annee) from finances")),
         ("zonage", "Zonages (cantons, arrondissements, bassins de vie, zones d'emploi…)", "INSEE",
          "géographie " + str((infos.get("zonages.zip") or {}).get("annee", ""))),
     ]
@@ -420,6 +437,7 @@ def build():
 
     c.execute("create index ix_zonage on zonage (zcom)")
     c.execute("create index ix_dgf on dgf (niveau, code)")
+    c.execute("create index ix_finances on finances (code)")
     for t, cols in {"etabs": "com", "ips": "com", "hlm": "com", "gares": "com", "fs": "com", "delinq": "com", "apl": "com", "culture": "com", "fibre": "com", "dot": "com", "fv": "com",
                     "qpv": "com", "catnat": "com", "pprn": "com", "bpe": "niveau, code", "salaires": "niveau, code",
                     "tourisme": "niveau, code", "creations": "niveau, code", "pvd": "com", "crte": "com"}.items():
@@ -427,7 +445,7 @@ def build():
     # Garde-fou : une source tronquée ou dont le format a changé ne doit pas remplacer une base saine
     MINIMUMS = {"fs": 2000, "delinq": 3000000, "apl": 30000, "culture": 50000, "fibre": 30000, "dot": 80000, "fv": 15000,
                 "qpv": 1300, "pvd": 1200, "crte": 25000, "catnat": 150000, "pprn": 8000, "bpe": 600000, "salaires": 50000,
-                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000, "zonage": 34000, "zones": 4000, "dgf": 1500000}
+                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000, "zonage": 34000, "zones": 4000, "dgf": 1500000, "finances": 250000}
     trop_peu = {t: n for t, m in MINIMUMS.items() if (n := c.execute(f"select count(*) from {t}").fetchone()[0]) < m}
     if trop_peu:
         c.close()

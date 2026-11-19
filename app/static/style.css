@@ -327,3 +327,8 @@ table.simple.tri th:hover { color: var(--encre); }
 .crit .c-val2 { width: 80px; padding: 5px 8px; }
 .crit .c-seuil { flex-wrap: wrap; }
 #sel-mode { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--trait); border-radius: 8px; background: #fff; }
+.sel-ou { border: 1px solid var(--trait); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
+.sel-ou > span { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.sel-ou-l { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 15px; }
+.sel-ou-l .btn { margin-left: auto; }
+#sel-zone-choix { margin-top: 8px; }

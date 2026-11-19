@@ -1384,16 +1384,20 @@
     };
     const aElec = () => sel.criteres.some((c) => c.cle.startsWith('elec:'));
     const formulaire = () => `
-      <div class="sel-zone">Dans <b>${esc(S.info.nom)}</b>, chercher les
+      <div class="sel-ou"><span class="muted">Où chercher</span>
+        <div class="sel-ou-l"><b>${esc(S.info.nom)}</b> <small class="muted">${esc(NIVEAUX[S.level].toLowerCase())}</small><button type="button" class="btn mini" id="sel-changer">Changer de zone</button></div>
+        <div id="sel-zone-choix" hidden><div class="search" style="max-width:none"><input class="champ" id="sel-zone-q" style="width:100%" placeholder="Une région, un département, une intercommunalité…" autocomplete="off"><ul id="sel-zone-sugg" class="cmp-sugg" hidden></ul></div>
+          <div class="liste-liens" style="margin-top:6px">${[{ level: 'fr', code: 'fr', nom: 'France entière' }, ...(S.info.parents || []).filter((p) => p.level !== 'fr')].filter((p) => !(p.level === S.level && p.code === S.code)).map((p) => `<a href="${lien(p.level, p.code, 'selection')}">${esc(p.nom)}</a>`).join('')}</div></div></div>
+      <div class="sel-zone">Chercher les
         <select id="sel-unite">${unites.map((u) => `<option value="${u}" ${u === sel.unite ? 'selected' : ''}>${UNITES_LIB[u]}</option>`).join('')}</select> qui remplissent
         <select id="sel-mode"><option value="et" ${sel.mode !== 'ou' ? 'selected' : ''}>tous les critères</option><option value="ou" ${sel.mode === 'ou' ? 'selected' : ''}>au moins un des critères</option></select> :</div>
       <div id="sel-crits">${sel.criteres.map(ligneCritere).join('')}</div>
       ${aElec() ? `<label class="sel-scrutin">Scrutin <select id="sel-scrutin">${S.elections.map((e) => `<option value="${e.id}" ${e.id === sel.election ? 'selected' : ''}>${esc(e.nom)}</option>`).join('')}</select></label>` : ''}
       <div class="sel-actions"><button class="btn" id="sel-ajout" ${sel.criteres.length >= 8 ? 'disabled' : ''}>+ Ajouter un critère</button>
         <button class="btn fort" id="sel-go">Rechercher</button></div>
-      <div class="source">Ajoutez autant de critères que nécessaire (huit au plus) ; « entre » fixe une fourchette. Laissez un seuil vide pour afficher l'indicateur en colonne sans filtrer. Pour changer de zone, utilisez la recherche ou le fil d'Ariane en haut du panneau.</div>`;
+      <div class="source">Ajoutez autant de critères que nécessaire (huit au plus) ; « entre » fixe une fourchette. Laissez un seuil vide pour afficher l'indicateur en colonne sans filtrer.</div>`;
 
-    contenu.innerHTML = bloc('Recherche par critères', '<div id="sel-form"></div>') + '<div id="sel-res"></div>';
+    contenu.innerHTML = bloc('Recherche de territoires', '<div id="sel-form"></div>') + '<div id="sel-res"></div>';
     const form = $('#sel-form');
     const chargerScores = async () => {
       if (!sel.criteres.some((c) => c.cle === 'elec:score') || !sel.election) return;
@@ -1423,12 +1427,31 @@
     form.addEventListener('change', (e) => {
       const avantScrutin = sel.election, avaitScore = sel.criteres.some((c) => c.cle === 'elec:score');
       lire();
+      if (e.target.id === 'sel-zone-q') return;
       if (e.target.matches('.c-cle, .c-op, #sel-unite, #sel-scrutin')) {
         dessiner();
         if (sel.election !== avantScrutin || (!avaitScore && sel.criteres.some((c) => c.cle === 'elec:score')) || (e.target.matches('.c-cle') && e.target.value === 'elec:score' && !scores)) { scores = sel.election !== avantScrutin ? null : scores; chargerScores(); }
       }
     });
+    // Choix de la zone : une région, un département, une intercommunalité ou une circonscription
+    let zProps = [], zTempo;
+    form.addEventListener('input', (e) => {
+      if (e.target.id !== 'sel-zone-q') return;
+      const sugg = $('#sel-zone-sugg'), txt = e.target.value.trim();
+      clearTimeout(zTempo);
+      if (txt.length < 2) { sugg.hidden = true; return; }
+      zTempo = setTimeout(async () => {
+        zProps = (await api('/api/recherche?q=' + encodeURIComponent(txt)).catch(() => [])).filter((r) => S.critDispo.unites[r.level]);
+        sugg.innerHTML = zProps.map((r, i) => `<li data-i="${i}"><span>${esc(r.nom)}</span><small>${esc(r.detail)}</small></li>`).join('') || '<li class="muted">Aucune zone trouvée (les communes ne sont pas des zones de recherche)</li>';
+        sugg.hidden = false;
+      }, 140);
+    });
+    form.addEventListener('mousedown', (e) => {
+      const li = e.target.closest('#sel-zone-sugg li[data-i]');
+      if (li) { const r = zProps[+li.dataset.i]; lire(); location.hash = lien(r.level, r.code, 'selection'); }
+    });
     form.addEventListener('click', (e) => {
+      if (e.target.id === 'sel-changer') { const z = $('#sel-zone-choix'); z.hidden = !z.hidden; if (!z.hidden) $('#sel-zone-q').focus(); return; }
       if (e.target.id === 'sel-ajout') { lire(); sel.criteres.push({ cle: 'insee:revenu', op: '>=', valeur: '' }); ecrireSel(sel); dessiner(); }
       else if (e.target.classList.contains('c-suppr')) { lire(); sel.criteres.splice(+e.target.closest('.crit').dataset.i, 1); ecrireSel(sel); dessiner(); }
       else if (e.target.id === 'sel-go') { lire(); chercher(); }

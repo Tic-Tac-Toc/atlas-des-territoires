@@ -244,13 +244,16 @@ def api_recherche():
         out.append({"level": "epci", "code": r["code"], "nom": r["nom"], "detail": "Intercommunalité"})
     if request.args.get("circos"):  # zones de recherche : « ain », « ain 3 », « 01 », « circonscription rhône 12 »…
         mots = [m for m in re.split(r"[^a-z0-9]+", s) if m and not m.startswith("circ") and m not in ("e", "re", "er", "eme")]
-        while mots and mots[0] in ("de", "du", "la", "le", "l", "d", "des"):  # « circonscription de l'Ain »
-            mots.pop(0)
+
         nums = [int(re.match(r"\d+", m).group()) for m in mots if re.match(r"\d+(e|re|er|eme)?$", m)]
-        texte = " ".join(m for m in mots if not re.match(r"\d+(e|re|er|eme)?$", m))
+        lettres = [m for m in mots if not re.match(r"\d+(e|re|er|eme)?$", m)]
+        while lettres and lettres[0] in ("de", "du", "la", "le", "l", "d", "des"):  # « 3e circonscription de l'Ain »
+            lettres.pop(0)
+        texte = " ".join(lettres)
         deps = []
         if texte:
-            deps = q(f"select code from departements where replace({norm}, '-', ' ') like ? order by ({norm} like ?) desc limit 3",
+            deps = q(f"select code from departements where regexp_replace({norm}, '[^a-z0-9]+', ' ', 'g') like ? "
+                     f"order by ({norm} like ?) desc limit 3",
                      [f"%{texte}%", f"{texte}%"])
             num = nums[0] if nums else None
         elif nums:  # « 01 » ou « 69 3 » : le premier nombre est le département

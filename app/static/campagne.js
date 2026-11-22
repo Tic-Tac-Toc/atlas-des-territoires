@@ -15,7 +15,14 @@
   }
   const bloc = (titre, html, extra = '') => `<div class="bloc"><h3><span>${titre}</span>${extra}</h3>${html}</div>`;
   const NIVEAUX = { com: 'Commune', circo: 'Circonscription', epci: 'Intercommunalité', dep: 'Département' };
-  const ONGLETS = { priorites: 'Priorités', objectif: 'Objectif', typologie: 'Typologie', reports: 'Reports et 2nd tour', terrain: 'Terrain' };
+  const ONGLETS = { priorites: 'Priorités', objectif: 'Objectif', typologie: 'Typologie', profil: 'Profil', reports: '2nd tour', terrain: 'Terrain' };
+  // Profil social des bureaux : [clé, libellé, format, phrase « là où… »]
+  const PROFIL = [['revenu', 'Niveau de vie médian', 'eur', 'le niveau de vie est élevé'], ['pauvrete', 'Taux de pauvreté', 'pct', 'la pauvreté est forte'],
+    ['hlm', 'Locataires HLM', 'pct', 'le logement social est important'], ['proprio', 'Propriétaires', 'pct', 'les propriétaires sont nombreux'],
+    ['chomage', 'Chômage', 'pct', 'le chômage est élevé'], ['cadres', 'Cadres parmi les actifs', 'pct', 'les cadres sont nombreux'],
+    ['populaires', 'Ouvriers et employés parmi les actifs', 'pct', 'les ouvriers et employés sont nombreux'],
+    ['p65', '65 ans et plus', 'pct', 'la population est âgée'], ['jeunes', 'Moins de 30 ans', 'pct', 'la population est jeune'], ['immigres', 'Immigrés', 'pct', 'les immigrés sont nombreux']];
+  const fmtP = (v, f) => (v == null ? '—' : f === 'eur' ? nf.format(Math.round(v / 10) * 10) + ' €' : pc(v));
   const TYPES = { Bastion: '#3fa34d', 'Disputé': '#f0a81c', Volatil: '#7048e8', 'Défavorable': '#9aa3ad', 'Terre de mission': '#e0566f' };
   const memo = (k, d) => { try { return JSON.parse(localStorage.getItem('atlas.campagne.' + k)) ?? d; } catch (e) { return d; } };
   const noter = (k, v) => localStorage.setItem('atlas.campagne.' + k, JSON.stringify(v));
@@ -155,6 +162,7 @@
       <div class="mini-serie">${h.map((s) => { const v = b.serie[s.id]; return `<div title="${esc(s.nom)} : ${v && v.c != null ? pc(v.c) : '—'}" style="height:${v && v.c != null ? Math.max(4, 100 * v.c / max) : 2}%;background:${v && v.t === C.camp ? C.ctx.couleurs[C.camp] : '#c9ced8'}"></div>`; }).join('')}</div>
       <div class="mini-serie-l">${h.map((s) => `<span>${esc(s.nom.replace('Présidentielle', 'Prés.').replace('Législatives', 'Lég.').replace('Européennes', 'Eur.').replace(/ 20/, ' '))}</span>`).join('')}</div>
       <div class="source" style="margin-top:2px">Score du camp à chaque premier tour ; en couleur quand il arrive en tête du bureau.</div>
+      ${b.profil ? `<div class="muted" style="font-size:12.5px;margin-top:6px">${b.profil.quartier ? `Quartier ${esc(b.profil.quartier)} · ` : ''}${b.profil.revenu != null ? `niveau de vie ${fmtP(b.profil.revenu, 'eur')} · ` : ''}HLM ${pc(b.profil.hlm, 0)} · chômage ${pc(b.profil.chomage, 0)} · 65 ans et plus ${pc(b.profil.p65, 0)}</div>` : ''}
       <div style="margin-top:8px;font-size:13px"><b>${n0(b.gain)}</b> voix espérées du porte-à-porte · <b>${n0(b.intermFav)}</b> électeurs intermittents proches</div>
       <div style="margin-top:8px"><a class="btn fort" href="${feuille(b)}" target="_blank" rel="noopener">Feuille de route du bureau →</a></div>`;
     el.querySelector('.fermer').onclick = () => choisir(null);
@@ -241,6 +249,35 @@
     colorer(Object.fromEntries(C.data.bureaux.filter((b) => b.type).map((b) => [b.bv, TYPES[b.type]])), { categories: TYPES, comptes, titre: `Bureaux pour « ${C.camp} »` });
   }
 
+  function ongletProfil() {
+    const avec = C.data.bureaux.filter((b) => b.profil);
+    if (!avec.length) { $('#contenu').innerHTML = bloc('Profil social des bureaux', '<div class="vide">Profil indisponible pour ce territoire.</div>'); colorer({}); return; }
+    if (!C.indic || !PROFIL.find((p) => p[0] === C.indic)) C.indic = 'revenu';
+    const [cle, lib, fmt] = PROFIL.find((p) => p[0] === C.indic);
+    // Lien entre la force du camp et chaque caractéristique, d'un bureau à l'autre (corrélation)
+    const corr = (k) => {
+      const pts2 = avec.filter((b) => b.profil[k] != null && b.force != null).map((b) => [b.profil[k], b.force]);
+      if (pts2.length < 15) return null;
+      const mx = pts2.reduce((s, p) => s + p[0], 0) / pts2.length, my = pts2.reduce((s, p) => s + p[1], 0) / pts2.length;
+      const sxy = pts2.reduce((s, p) => s + (p[0] - mx) * (p[1] - my), 0), sx = Math.sqrt(pts2.reduce((s, p) => s + (p[0] - mx) ** 2, 0)), sy = Math.sqrt(pts2.reduce((s, p) => s + (p[1] - my) ** 2, 0));
+      return sx && sy ? sxy / (sx * sy) : null;
+    };
+    const liens = PROFIL.map((p) => ({ p, r: corr(p[0]) })).filter((x) => x.r != null).sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
+    const moy = (k) => { const l = avec.filter((b) => b.profil[k] != null); const w = l.reduce((s, b) => s + b.inscrits, 0); return w ? l.reduce((s, b) => s + b.profil[k] * b.inscrits, 0) / w : null; };
+    $('#contenu').innerHTML = (liens.length ? bloc(`Où « ${esc(C.camp)} » est fort`, `<div class="source" style="margin:0 0 6px">Lien entre le score du camp et le profil des bureaux, sur ${n0(avec.length)} bureaux. Plus la barre est longue, plus le lien est net.</div>
+        ${liens.slice(0, 6).map(({ p, r }) => `<div class="rep"><div class="rep-l"><span>${r >= 0 ? 'Plus fort' : 'Plus faible'} là où ${p[3]}</span><b>${Math.abs(r) >= 0.6 ? 'lien fort' : Math.abs(r) >= 0.35 ? 'lien net' : 'lien faible'}</b></div>
+          <div class="rep-b"><i style="width:${(100 * Math.abs(r)).toFixed(0)}%;background:${r >= 0 ? C.ctx.couleurs[C.camp] : '#9aa3ad'}"></i></div></div>`).join('')}
+        <div class="source">Un lien entre bureaux ne dit rien du vote de chaque électeur : il décrit des quartiers, pas des personnes.</div>`) : '') +
+      bloc('Profil des bureaux', `<label class="sel-scrutin" style="margin:0 0 8px">Indicateur <select id="p-indic">${PROFIL.map((p) => `<option value="${p[0]}" ${p[0] === cle ? 'selected' : ''}>${p[1]}</option>`).join('')}</select></label>
+        <div class="muted" style="font-size:12.5px;margin-bottom:6px">Moyenne du territoire : <b>${fmtP(moy(cle), fmt)}</b></div>
+        ${lignesBureaux(avec.filter((b) => b.profil[cle] != null).sort((a, b) => b.profil[cle] - a.profil[cle]), [[esc(lib), (b) => `<b>${fmtP(b.profil[cle], fmt)}</b>`], [esc(C.camp.replace('Extrême droite', 'Ext. dr.')), (b) => pc(b.force, 0)], ['Quartier', (b) => `<small>${esc(b.profil.quartier || '')}</small>`]], 120)}
+        <div class="source">Source : INSEE, recensement 2021 et Filosofi 2021, par quartier (IRIS). Chaque bureau reçoit le profil moyen des quartiers où habitent ses électeurs. Dans les communes non découpées en quartiers, tous les bureaux ont le profil de la commune ; le niveau de vie par quartier n'existe que dans les villes.</div>`);
+    brancherLignes();
+    $('#p-indic').onchange = (e) => { C.indic = e.target.value; rendre(); };
+    C.infoCarte = (b) => (b.profil ? `${lib} : ${fmtP(b.profil[cle], fmt)}${b.profil.quartier ? ' · ' + b.profil.quartier : ''}` : '');
+    colorer(Object.fromEntries(avec.filter((b) => b.profil[cle] != null).map((b) => [b.bv, b.profil[cle]])), { titre: lib, fmt: (v) => fmtP(v, fmt), couleur: '#0e7490' });
+  }
+
   async function ongletReports(jeton) {
     if (!C.ctx.deux_tours.length) { $('#contenu').innerHTML = bloc('Reports de voix', '<div class="vide">Aucun scrutin à deux tours disponible par bureau sur ce territoire.</div>'); colorer({}); return; }
     if (!C.scrutin || !C.ctx.deux_tours.find((s) => s.id === C.scrutin)) C.scrutin = C.ctx.deux_tours[0].id;
@@ -324,7 +361,7 @@
     await pret;
     if (C.tab !== 'terrain') map.getSource('lieux').setData(VIDE);
     try {
-      await ({ priorites: ongletPriorites, objectif: ongletObjectif, typologie: ongletTypologie, reports: ongletReports, terrain: ongletTerrain }[C.tab])(jeton);
+      await ({ priorites: ongletPriorites, objectif: ongletObjectif, typologie: ongletTypologie, profil: ongletProfil, reports: ongletReports, terrain: ongletTerrain }[C.tab])(jeton);
       rendreDetail();
     } catch (e) { $('#contenu').innerHTML = `<div class="bloc erreur">${esc(e.message)}</div>`; }
   }

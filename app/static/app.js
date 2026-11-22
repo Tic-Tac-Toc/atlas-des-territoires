@@ -612,7 +612,9 @@
     $('#btn-selection').href = lien(zs.level, zs.code, 'selection');
     $('#btn-selection').classList.toggle('actif', S.tab === 'selection');
     const lc = $('#lien-campagne');
-    if (lc) lc.href = S.level === 'bv' ? `/campagne#/com/${S.code.split('_')[0]}` : ['com', 'circo', 'epci', 'dep'].includes(S.level) ? `/campagne#/${S.level}/${encodeURIComponent(S.code)}` : '/campagne';
+    const urlCampagne = S.level === 'bv' ? `/campagne#/com/${S.code.split('_')[0]}` : ['com', 'circo', 'epci', 'dep'].includes(S.level) ? `/campagne#/${S.level}/${encodeURIComponent(S.code)}` : '/campagne';
+    if (lc) lc.href = urlCampagne;
+    $('#btn-campagne').href = urlCampagne;
     $('#btn-note').href = '/fiche?' + new URLSearchParams({ ...t, mode: 'note' });
   }
   ['#tabs', '#sous-tabs'].forEach((s) => $(s).addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) location.hash = lien(S.level, S.code, b.dataset.t); }));
@@ -1667,7 +1669,7 @@
   api('/api/insee/indicateurs').then((l) => { S.indicateurs = l; if (S.info) rendreSelecteurs(); }).catch(() => {});
   Promise.all([api('/api/meta').catch(() => null), api('/api/plus/sources').catch(() => [])]).then(([m, src]) => {
     const meta = $('#meta');
-    meta.innerHTML = `<button type="button" id="btn-sources">Sources et dates</button>`;
+    meta.innerHTML = `<button type="button" id="btn-sources" title="Sources et dates des données">Sources</button>`;
     const lignes = [['Résultats électoraux, élus, INSEE (recensement)', "Ministère de l'Intérieur, INSEE", m ? 'base du ' + dateFr(m.base) : ''], ...src.map((s) => [s.nom, s.producteur, s.millesime.replace(/(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1')])];
     const pop = document.createElement('div'); pop.id = 'sources-pop'; pop.hidden = true;
     pop.innerHTML = `<a id="lien-campagne" class="lien-campagne" href="/campagne">Mode campagne électorale →<small>Analyses par bureau de vote : priorités de terrain, objectif de voix, reports, simulateur</small></a><h4>Sources et millésimes</h4><table class="simple">${lignes.map(([n, p, d]) => `<tr><td>${esc(n)}<br><small class="muted">${esc(p)}</small></td><td class="num">${esc(d)}</td></tr>`).join('')}</table>`;

@@ -101,6 +101,13 @@ def register(app, q, q1, filtre, lib_election, plus_ok):
             autres = [x for b, x in tri if b != camp]
             return {"c": 100 * v.get(camp, 0) / den, "tete": tri[0][0], "marge": 100 * (v.get(camp, 0) - (autres[0] if autres else 0)) / den}
 
+        profils = {}
+        if plus_ok():
+            try:  # profil social d'après les IRIS (scripts/build_iris.py) ; absent si la table n'a pas été construite
+                for r in q("select * from plus.bv_profil where bv in (select unnest(?))", [courants]):
+                    profils[r["bv"]] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in r.items() if k != "bv"}
+            except Exception:
+                pass
         bureaux, tot = [], {"inscrits": 0, "abst": 0, "voix_camp": 0, "exprimes": 0, "blancs_nuls": 0}
         for bv in courants:
             g0 = gen[(bv, dernier)]
@@ -141,7 +148,7 @@ def register(app, q, q1, filtre, lib_election, plus_ok):
             bureaux.append({"bv": bv, "com": g0["com"], "commune": g0["nom"], "num": (g0["num"] or bv.split("_")[-1]).lstrip("0") or "0",
                             "inscrits": g0["inscrits"], "force": round(force, 1) if force is not None else None,
                             "abst": round(abst, 1) if abst is not None else None, "diff": round(diff, 1) if diff is not None else None,
-                            "type": typ, "serie": serie, "voix_ref": vc, "pct_ref": round(pc["c"], 1) if pc else None,
+                            "type": typ, "serie": serie, "profil": profils.get(bv), "voix_ref": vc, "pct_ref": round(pc["c"], 1) if pc else None,
                             "tendance": round(parts[-1]["c"] - parts[0]["c"], 1) if len(parts) >= 2 else None})
             if gc:
                 tot["inscrits"] += gc["inscrits"] or 0

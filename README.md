@@ -94,3 +94,5 @@ Déploiement : `sh scripts/deploy.sh --plus`.
 ## Mode campagne
 
 Page à part (`/campagne`, lien dans le panneau « Sources et dates » de l'Atlas) : analyses par bureau de vote pour un camp politique — priorités de porte-à-porte, objectif de voix, électeurs intermittents, typologie des bureaux, reports de voix estimés, simulateur de second tour, lieux de passage, feuille de route imprimable par bureau (`/campagne/feuille`). Code : `app/campagne.py`, `app/static/campagne.*`. Uniquement des données publiques agrégées ; aucune donnée sur les électeurs.
+
+Profil social des bureaux : `python scripts/build_iris.py` (poste de travail, une fois par an) situe les adresses du répertoire électoral dans les IRIS de l'INSEE et écrit `data/raw/plus/bv_profil.parquet`, repris par `build_plus.py` et envoyé par `deploy.sh --plus`.

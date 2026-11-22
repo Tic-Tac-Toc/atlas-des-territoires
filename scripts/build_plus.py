@@ -404,6 +404,11 @@ def build():
         from '{R}reu_adresses.parquet' a join '{R}reu_bv.parquet' b on b.id_brut_reu = a.id_brut_bv_reu
         where a.longitude is not null and b.id_brut_miom is not null and a.nb_adresses > 0 group by 1""")
 
+    # ---- Profil social des bureaux de vote (calculé à part par scripts/build_iris.py)
+    if (RAW / "bv_profil.parquet").exists():
+        etape("bv_profil", f"create table bv_profil as select * from '{R}bv_profil.parquet'")
+        c.execute("create index ix_bv_profil on bv_profil (bv)")
+
     # ---- Zonages : rattachement de chaque commune aux découpages supra-communaux (INSEE)
     fz = un(extraire("zonages") / "*.xlsx")
 

@@ -15,7 +15,7 @@
   }
   const bloc = (titre, html, extra = '') => `<div class="bloc"><h3><span>${titre}</span>${extra}</h3>${html}</div>`;
   const NIVEAUX = { com: 'Commune', circo: 'Circonscription', epci: 'Intercommunalité', dep: 'Département' };
-  const ONGLETS = { priorites: 'Priorités', objectif: 'Objectif', typologie: 'Typologie', profil: 'Profil', reports: '2nd tour', terrain: 'Terrain' };
+  const ONGLETS = { situation: 'Situation', priorites: 'Priorités', objectif: 'Objectif', typologie: 'Typologie', profil: 'Profil', reports: '2nd tour', terrain: 'Terrain' };
   // Profil social des bureaux : [clé, libellé, format, phrase « là où… »]
   const PROFIL = [['revenu', 'Niveau de vie médian', 'eur', 'le niveau de vie est élevé'], ['pauvrete', 'Taux de pauvreté', 'pct', 'la pauvreté est forte'],
     ['hlm', 'Locataires HLM', 'pct', 'le logement social est important'], ['proprio', 'Propriétaires', 'pct', 'les propriétaires sont nombreux'],
@@ -28,7 +28,7 @@
   const noter = (k, v) => localStorage.setItem('atlas.campagne.' + k, JSON.stringify(v));
 
   const C = { level: null, code: null, info: null, ctx: null, data: null, camp: memo('camp', 'Gauche'), cible: memo('cible', 'legi'),
-    taux: memo('taux', 7), tab: 'priorites', jeton: 0, sel: null, tours: {}, scrutin: null, adversaire: null, hyp: null, lieux: null };
+    taux: memo('taux', 7), tab: 'situation', jeton: 0, sel: null, tours: {}, scrutin: null, adversaire: null, hyp: null, lieux: null };
 
   // ------------------------------------------------------------------ carte
   maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
@@ -131,6 +131,7 @@
   // ------------------------------------------------------------- réglages
   function rendreReglages() {
     $('#titre').innerHTML = `<div class="niveau">${NIVEAUX[C.level]}</div><h1>${esc(C.info.nom)}</h1>
+      ${C.elus && C.elus.length ? `<div class="elus-tete">${C.elus.map((e) => `<span><small>${esc(e.role)}</small> <b>${esc(e.nom)}</b>${e.nuance ? `<i class="tag" style="background:${e.couleur}" title="${esc(e.nuance_nom || '')}">${esc(e.nuance)}</i>` : ''}</span>`).join('')}</div>` : ''}
       <div class="muted" style="font-size:12.5px">${n0(C.data.bureaux.length)} bureaux de vote · ${n0(C.data.totaux.inscrits_actuels)} inscrits (${esc(C.data.dernier.nom)})</div>`;
     $('#reglages').innerHTML = `<div class="camp">${C.ctx.camps.map((c) => `<button data-camp="${esc(c)}" class="${c === C.camp ? 'actif' : ''}"><i style="background:${C.ctx.couleurs[c]}"></i>${esc(c)}</button>`).join('')}</div>
       <div><label>Scrutin visé</label><select id="r-cible">${C.ctx.cibles.map((c) => `<option value="${c.cle}" ${c.cle === C.cible ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}</select></div>
@@ -180,6 +181,41 @@
     ${l.length > max ? `<div class="source">${max} premiers bureaux sur ${n0(l.length)} ; l'export les contient tous.</div>` : ''}`;
   const brancherLignes = () => $('#contenu').querySelectorAll('tr[data-bv]').forEach((tr) => tr.addEventListener('click', () => { choisir(tr.dataset.bv); $('#panel').scrollTop = 0; }));
 
+  // Situation : qui tient le territoire, et les derniers scrutins en un coup d'œil
+  async function ongletSituation(jeton) {
+    const cle = `${C.level}/${C.code}`;
+    if (!C.scrutins || C.scrutinsCle !== cle) {
+      $('#contenu').innerHTML = '<div class="vide">Chargement des derniers scrutins…</div>';
+      const liste = await api(`/api/elections?level=${C.level}&code=${encodeURIComponent(C.code)}`).catch(() => []);
+      // Pour chaque type de scrutin, le plus récent ; on montre son tour décisif (le second s'il a eu lieu)
+      const choix = ['muni', 'legi', 'pres', 'euro', 'dpmt', 'regi'].map((ty) => {
+        const l = liste.filter((e) => e.type === ty); if (!l.length) return null;
+        const an = Math.max(...l.map((e) => e.annee)), tours = l.filter((e) => e.annee === an);
+        return tours.find((e) => e.tour === 2) || tours[0];
+      }).filter(Boolean).sort((a, b) => b.annee - a.annee).slice(0, 5);
+      C.scrutins = (await Promise.all(choix.map((e) => api(`/api/elections/resultats?election=${e.id}&level=${C.level}&code=${encodeURIComponent(C.code)}`).catch(() => null)))).filter((r) => r && !r.vide);
+      C.scrutinsCle = cle;
+    }
+    if (jeton !== C.jeton || C.tab !== 'situation') return;
+    const scrutin = (r) => {
+      const g = r.general, top = Math.max(...r.candidats.map((x) => x.pct_exprimes || 0), 1), tete = r.candidats[0], second = r.candidats[1];
+      return `<div class="scrutin-c"><div class="sc-t"><b>${esc(r.nom)}</b><small>participation ${pc(100 * g.votants / g.inscrits)}${tete && second ? ` · écart ${pts(tete.pct_exprimes - second.pct_exprimes).replace('+', '')}` : ''}${r.mode === 'nuance' ? ' · par nuance' : ''}</small></div>
+        ${r.candidats.slice(0, 4).map((x) => `<div class="sc-l"><span><i class="pastille" style="background:${x.couleur}"></i>${esc(x.nom.length > 38 ? x.nom.slice(0, 37) + '…' : x.nom)}${r.mode === 'label' && x.nuance ? ` <small class="muted">${esc(x.nuance)}</small>` : ''}</span><b>${pc(x.pct_exprimes)}</b>
+          <div class="sc-b"><i style="width:${(100 * (x.pct_exprimes || 0) / top).toFixed(1)}%;background:${x.couleur}"></i></div></div>`).join('')}</div>`;
+    };
+    const blocs = C.data.historique.slice(-4);
+    const totBloc = (e) => { let v = 0, ex = 0; C.data.bureaux.forEach((b) => { const s = b.serie[e.id]; if (s && s.c != null) { v += s.c * b.inscrits; ex += b.inscrits; } }); return ex ? v / ex : null; };
+    const elusHtml = (l) => l.map((e) => `<div class="elu"><div class="qui"><b>${esc(e.nom)}</b>${e.nuance ? ` <span class="tag" style="background:${e.couleur}" title="${esc(e.nuance_source || 'nuance aux législatives 2024')}">${esc(e.nuance)}</span>` : ''}
+          <small>${esc(e.role)}${e.detail ? ' · ' + esc(e.detail) : ''}</small></div><div class="cote">${e.depuis ? 'depuis ' + esc(e.depuis) : ''}</div></div>`).join('');
+    $('#contenu').innerHTML = (C.elusDetail && C.elusDetail.length ? bloc('Qui tient le territoire', elusHtml(C.elusDetail.slice(0, 3)) + (C.elusDetail.length > 3 ? `<details class="replie"><summary>Voir les ${C.elusDetail.length - 3} autres élus</summary>${elusHtml(C.elusDetail.slice(3))}</details>` : '') +
+        `<div class="source">L'étiquette d'un maire est celle de la liste arrivée en tête aux municipales 2026 ; celle d'un député, sa nuance aux législatives 2024. Sans étiquette : liste sans nuance officielle (petites communes).</div>`) : '') +
+      bloc('Derniers scrutins', C.scrutins.length ? [...C.scrutins].sort((x, y) => (y.election.split('_')[1] === C.cible) - (x.election.split('_')[1] === C.cible)).map(scrutin).join('') + '<div class="source">Le scrutin du type visé est en premier. Tour décisif de chaque scrutin (le second quand il a eu lieu sur tout le territoire), quatre premiers candidats ou listes, en % des exprimés.</div>' : '<div class="vide">Aucun résultat disponible.</div>') +
+      (blocs.length ? bloc(`Le camp « ${esc(C.camp)} » aux derniers premiers tours`, `<table class="simple">${blocs.map((e) => { const v = totBloc(e); return `<tr><td>${esc(e.nom)}</td><td class="num"><b>${pc(v)}</b></td><td style="width:45%"><div class="sc-b" style="margin:0"><i style="width:${Math.min(100, (v || 0) * 1.6).toFixed(0)}%;background:${C.ctx.couleurs[C.camp]}"></i></div></td></tr>`; }).join('')}</table>
+        <div class="source">Tous candidats du camp confondus, moyenne des bureaux pondérée par les inscrits. La carte montre la force du camp par bureau.</div>`) : '');
+    C.infoCarte = (b) => (b.type ? b.type : '');
+    colorer(Object.fromEntries(C.data.bureaux.filter((b) => b.force != null).map((b) => [b.bv, b.force])), { titre: `Force du camp « ${C.camp} »`, fmt: (v) => pc(v, 0), couleur: C.ctx.couleurs[C.camp], note: 'Moyenne des quatre derniers scrutins nationaux.' });
+  }
+
   function ongletPriorites() {
     const l = [...C.data.bureaux].filter((b) => b.gain != null).sort((a, b) => b.gain - a.gain);
     const tot = l.reduce((s, b) => s + b.gain, 0), dix = Math.max(1, Math.ceil(l.length / 5));
@@ -199,33 +235,60 @@
     colorer(Object.fromEntries(l.map((b) => [b.bv, b.gain])), { titre: 'Voix espérées du porte-à-porte', fmt: n0, couleur: C.ctx.couleurs[C.camp], note: 'Plus foncé : bureau prioritaire.' });
   }
 
+  // Les marches à franchir dépendent du mode de scrutin : qualification, victoire au premier tour, victoire au second
+  const ETAPES = {
+    legi: [['qualif', 'Se qualifier pour le second tour', '12,5 % des inscrits (ou finir dans les deux premiers)', (x) => Math.ceil(0.125 * x.inscrits)],
+      ['t1', 'Être élu dès le premier tour', '50 % des exprimés et 25 % des inscrits', (x) => Math.max(Math.floor(x.exprimes / 2) + 1, Math.ceil(0.25 * x.inscrits))],
+      ['duel', 'Gagner un duel au second tour', '50 % des exprimés', (x) => Math.floor(x.exprimes / 2) + 1],
+      ['tri', 'Gagner une triangulaire au second tour', 'arriver en tête : score à régler', (x, s) => Math.floor(x.exprimes * s / 100) + 1]],
+    muni: [['qualif', 'Pouvoir se maintenir au second tour', '10 % des exprimés (5 % pour fusionner)', (x) => Math.floor(0.10 * x.exprimes) + 1],
+      ['t1', 'Gagner dès le premier tour', '50 % des exprimés', (x) => Math.floor(x.exprimes / 2) + 1],
+      ['duel', 'Gagner un duel au second tour', '50 % des exprimés', (x) => Math.floor(x.exprimes / 2) + 1],
+      ['tri', 'Arriver en tête au second tour à trois listes ou plus', 'la liste en tête obtient la prime majoritaire : score à régler', (x, s) => Math.floor(x.exprimes * s / 100) + 1]],
+    regi: [['qualif', 'Pouvoir se maintenir au second tour', '10 % des exprimés (5 % pour fusionner)', (x) => Math.floor(0.10 * x.exprimes) + 1],
+      ['tri', 'Arriver en tête au second tour', 'la liste en tête obtient la prime majoritaire : score à régler', (x, s) => Math.floor(x.exprimes * s / 100) + 1]],
+    pres: [['tri', 'Se qualifier pour le second tour', 'finir dans les deux premiers : score à régler', (x, s) => Math.floor(x.exprimes * s / 100) + 1],
+      ['duel', 'Gagner le second tour', '50 % des exprimés', (x) => Math.floor(x.exprimes / 2) + 1]],
+    euro: [['qualif', 'Obtenir des élus', '5 % des exprimés (scrutin à un seul tour)', (x) => Math.floor(0.05 * x.exprimes) + 1],
+      ['tri', 'Atteindre un score', 'score à régler', (x, s) => Math.floor(x.exprimes * s / 100) + 1]],
+  };
+  ETAPES.dpmt = ETAPES.legi;
+
   function ongletObjectif() {
     const t = C.data.totaux, part0 = t.inscrits ? 100 - 100 * t.abst / t.inscrits : 60;
-    const o = C.objectif || (C.objectif = { participation: Math.round(part0), seuil: 50 });
+    const etapes = ETAPES[C.cible] || ETAPES.legi;
+    const defaut = etapes.find((e) => e[0] === 'duel') || etapes[etapes.length - 1];
+    if (!C.objectif || C.objectif.cible !== C.cible) C.objectif = { cible: C.cible, participation: Math.round(part0), seuil: C.cible === 'pres' ? 22 : C.cible === 'euro' ? 15 : 38, etape: defaut[0] };
+    const o = C.objectif;
     const bn = t.exprimes + t.blancs_nuls ? t.blancs_nuls / (t.exprimes + t.blancs_nuls) : 0.03;
     const dessiner = () => {
-      const exprimes = t.inscrits_actuels * o.participation / 100 * (1 - bn);
-      const besoin = Math.floor(exprimes * o.seuil / 100) + 1, socle = t.voix_camp, ecart = besoin - socle;
+      const x = { inscrits: t.inscrits_actuels, exprimes: t.inscrits_actuels * o.participation / 100 * (1 - bn) };
+      const socle = t.voix_camp;
+      const marches = etapes.map((e) => ({ cle: e[0], nom: e[1], regle: e[2], besoin: e[3](x, o.seuil) }));
+      const m = marches.find((e) => e.cle === o.etape) || marches[0], ecart = m.besoin - socle;
       const l = [...C.data.bureaux].filter((b) => b.gain != null).sort((a, b) => b.gain - a.gain);
       let cumul = 0; const plan = [];
       for (const b of l) { cumul += b.gain; plan.push({ b, cumul }); if (ecart > 0 && cumul >= ecart) break; }
       const totGain = l.reduce((s, b) => s + b.gain, 0);
-      $('#obj-res').innerHTML = `<div class="indics">
-          <div class="indic"><b>${n0(besoin)}</b><span>voix pour atteindre ${o.seuil} %</span><small>${n0(exprimes)} exprimés estimés</small></div>
-          <div class="indic"><b>${n0(socle)}</b><span>voix du camp au dernier scrutin de ce type</span><small>${esc(C.data.ref_cible ? C.data.ref_cible.nom : '—')}</small></div>
-          <div class="indic"><b style="color:${ecart > 0 ? '#a4262c' : '#1d6b2c'}">${ecart > 0 ? n0(ecart) : 'atteint'}</b><span>${ecart > 0 ? 'voix à gagner' : `avance de ${n0(-ecart)} voix`}</span></div>
-          <div class="indic"><b>${n0(totGain)}</b><span>voix espérées du porte-à-porte</span><small>${ecart > 0 ? (totGain >= ecart ? `suffisant : ${n0(plan.length)} bureaux prioritaires comblent l'écart` : `couvre ${pc(100 * totGain / ecart, 0)} de l'écart : il faudra aussi convaincre des votants`) : ''}</small></div></div>
+      $('#obj-res').innerHTML = `<table class="simple marches"><tr><th>Marche à franchir</th><th class="num">Voix</th><th class="num">Écart avec le socle</th></tr>
+          ${marches.map((e) => { const d = e.besoin - socle; return `<tr class="clic ${e.cle === m.cle ? 'choisie' : ''}" data-etape="${e.cle}"><td><b>${esc(e.nom)}</b><br><small class="muted">${esc(e.regle)}${e.cle === 'tri' ? ` — ${o.seuil} %` : ''}</small></td>
+            <td class="num"><b>${n0(e.besoin)}</b><br><small class="muted">${pc(100 * e.besoin / x.exprimes, 0)} des exprimés</small></td><td class="num" style="color:${d > 0 ? '#a4262c' : '#1d6b2c'}"><b>${d > 0 ? '−' + n0(d) : 'atteint'}</b></td></tr>`; }).join('')}</table>
+        <div class="source" style="margin-bottom:10px">Socle du camp « ${esc(C.camp)} » : <b>${n0(socle)} voix</b> au premier tour de référence (${esc(C.data.ref_cible ? C.data.ref_cible.nom : '—')}), tous candidats du camp confondus ; ${n0(x.exprimes)} exprimés estimés. Cliquez sur une marche pour voir le plan de terrain correspondant.${m.cle === 'duel' || m.cle === 'tri' ? ' Au second tour, le socle s\'augmente des reports des autres camps : testez-les dans l\'onglet « 2nd tour ».' : ''}</div>
+        <div class="indics">
+          <div class="indic"><b style="color:${ecart > 0 ? '#a4262c' : '#1d6b2c'}">${ecart > 0 ? n0(ecart) : 'atteint'}</b><span>${ecart > 0 ? `voix à gagner pour : ${esc(m.nom.toLowerCase())}` : `avance de ${n0(-ecart)} voix sur cette marche`}</span></div>
+          <div class="indic"><b>${n0(totGain)}</b><span>voix espérées du porte-à-porte</span><small>${ecart > 0 ? (totGain >= ecart ? `suffisant : ${n0(plan.length)} bureaux prioritaires comblent l'écart` : `couvre ${pc(100 * totGain / ecart, 0)} de l'écart : il faudra aussi des reports ou convaincre des votants`) : ''}</small></div></div>
         ${ecart > 0 ? `<div class="table-large" style="margin-top:8px"><table class="simple"><tr><th>Bureaux à faire en priorité</th><th class="num">Voix espérées</th><th class="num">Cumul</th><th class="num">% de l'écart</th></tr>
           ${plan.slice(0, 60).map(({ b, cumul: c }) => `<tr class="clic" data-bv="${b.bv}"><td>${esc(nomBv(b))}</td><td class="num">${n0(b.gain)}</td><td class="num">${n0(c)}</td><td class="num">${pc(Math.min(100, 100 * c / ecart), 0)}</td></tr>`).join('')}</table></div>` : ''}`;
       brancherLignes();
+      $('#obj-res').querySelectorAll('tr[data-etape]').forEach((tr) => tr.addEventListener('click', () => { o.etape = tr.dataset.etape; $('#o-seuil-bloc').hidden = o.etape !== 'tri'; dessiner(); }));
     };
     $('#contenu').innerHTML = bloc(`Combien de voix faut-il — ${esc(cibleNom().toLowerCase())}`, `
       <div class="glisse"><label><span>Participation attendue</span><b id="o-p">${o.participation} %</b></label><input type="range" id="o-part" min="20" max="90" value="${o.participation}">
-        <small>${pc(part0)} au dernier scrutin de ce type sur ce territoire.</small></div>
-      <div class="glisse"><label><span>Score à atteindre</span><b id="o-s">${o.seuil} %</b></label><input type="range" id="o-seuil" min="15" max="60" value="${o.seuil}">
-        <small>50 % pour un duel ou une élection au premier tour ; moins pour une triangulaire ou une qualification au second tour.</small></div>
+        <small>${pc(part0)} au dernier premier tour de ce type ici. Elle change souvent entre les deux tours : réglez-la selon la marche visée.</small></div>
+      <div class="glisse" id="o-seuil-bloc" ${o.etape === 'tri' ? '' : 'hidden'}><label><span>Score nécessaire pour arriver en tête</span><b id="o-s">${o.seuil} %</b></label><input type="range" id="o-seuil" min="10" max="50" value="${o.seuil}">
+        <small>À régler selon le nombre de concurrents et le rapport de force attendu.</small></div>
       <div id="obj-res"></div>
-      <div class="source">Les exprimés sont estimés à partir des inscrits d'aujourd'hui, de la participation choisie et de la part habituelle de blancs et nuls (${pc(100 * bn)}). Le socle est le nombre de voix du camp « ${esc(C.camp)} » au dernier scrutin de ce type, tous candidats du camp confondus.</div>`);
+      <div class="source">Les exprimés sont estimés à partir des inscrits d'aujourd'hui, de la participation choisie et de la part habituelle de blancs et nuls (${pc(100 * bn)}). Les seuils sont ceux du code électoral ; pour les législatives et les départementales, un candidat est aussi qualifié s'il finit dans les deux premiers.</div>`);
     $('#o-part').oninput = (e) => { o.participation = +e.target.value; $('#o-p').textContent = o.participation + ' %'; dessiner(); };
     $('#o-seuil').oninput = (e) => { o.seuil = +e.target.value; $('#o-s').textContent = o.seuil + ' %'; dessiner(); };
     dessiner();
@@ -361,7 +424,7 @@
     await pret;
     if (C.tab !== 'terrain') map.getSource('lieux').setData(VIDE);
     try {
-      await ({ priorites: ongletPriorites, objectif: ongletObjectif, typologie: ongletTypologie, profil: ongletProfil, reports: ongletReports, terrain: ongletTerrain }[C.tab])(jeton);
+      await ({ situation: ongletSituation, priorites: ongletPriorites, objectif: ongletObjectif, typologie: ongletTypologie, profil: ongletProfil, reports: ongletReports, terrain: ongletTerrain }[C.tab])(jeton);
       rendreDetail();
     } catch (e) { $('#contenu').innerHTML = `<div class="bloc erreur">${esc(e.message)}</div>`; }
   }
@@ -373,7 +436,6 @@
     try {
       C.data = await api(`/api/campagne/bureaux?level=${lv}&code=${cd}&camp=${encodeURIComponent(C.camp)}&cible=${C.cible}`);
       if (jeton !== C.jeton) return;
-      C.objectif = null;
       calculer(); rendreReglages();
       await pret;
       const codes = C.data.bureaux.map((b) => b.bv);
@@ -391,6 +453,18 @@
     try {
       [C.info, C.ctx] = await Promise.all([api(`/api/territoire/${C.level}/${encodeURIComponent(C.code)}`), api(`/api/campagne/contexte?level=${C.level}&code=${encodeURIComponent(C.code)}`)]);
       document.title = `${C.info.nom} — mode campagne`;
+      C.scrutins = null; C.elus = []; C.elusDetail = [];
+      api(`/api/elus/${C.level}/${encodeURIComponent(C.code)}`).then((d) => {
+        const nomE = (e) => `${e.prenom || ''} ${e.nom || ''}`.trim();
+        // Les mandats à un ou quelques titulaires : maire, député(s), présidents ; pas les listes de conseillers
+        const cles = d.groupes.filter((g) => g.elus.length <= (C.level === 'dep' ? 12 : 4)).slice(0, 5);
+        C.elusDetail = cles.flatMap((g) => g.elus.map((e) => ({ nom: nomE(e), role: (e.fonction || g.titre).replace(/\(s\)$/, '').replace(/s$/, ''), nuance: e.nuance, nuance_nom: e.nuance_nom, couleur: e.couleur, nuance_source: e.nuance_source,
+          detail: [e.circo_nom && e.circo_nom.split(' — ')[0], e.commune, e.departement].filter(Boolean).join(' · '), depuis: (e.debut_fonction || e.debut || '').slice(0, 4) })));
+        const principal = { com: /^Maire/, circo: /^Député/, epci: /Président|Exécutif/, dep: /Président du conseil départemental/ }[C.level];
+        C.elus = C.elusDetail.filter((e) => principal.test(e.role)).slice(0, 2);
+        if (!C.elus.length) C.elus = C.elusDetail.slice(0, 1);
+        if (C.data) { rendreReglages(); if (C.tab === 'situation') rendre(); }
+      }).catch(() => {});
       if (C.ctx.trop) { $('#titre').innerHTML = `<h1>${esc(C.info.nom)}</h1>`; $('#contenu').innerHTML = `<div class="bloc erreur">Ce territoire compte ${n0(C.ctx.bureaux)} bureaux de vote : c'est trop pour une analyse bureau par bureau. Choisissez une circonscription, une intercommunalité ou une commune.</div>`; return; }
       if (!C.ctx.cibles.find((c) => c.cle === C.cible)) C.cible = (C.ctx.cibles[0] || {}).cle || 'legi';
       api(`/api/geo/${C.level}/${encodeURIComponent(C.code)}`).then(async (g) => {

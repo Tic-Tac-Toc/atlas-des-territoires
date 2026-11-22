@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Feuille de route</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <style>
+    :root { --encre: #161a26; --doux: #667085; --trait: #e4e7ee; font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { margin: 0; background: #e9ebf1; color: var(--encre); font-size: 11.5px; line-height: 1.35; }
+    .barre { position: sticky; top: 0; z-index: 10; background: #161a26; color: #fff; padding: 10px 18px; display: flex; gap: 14px; align-items: center; font-size: 13px; }
+    .barre button { background: #fff; color: #161a26; border: 0; border-radius: 8px; padding: 7px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+    .feuille { width: 210mm; min-height: 297mm; margin: 14px auto; background: #fff; padding: 13mm; box-shadow: 0 4px 24px rgba(20,25,50,.15); }
+    header.tete { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid var(--encre); padding-bottom: 8px; margin-bottom: 10px; }
+    .niveau { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+    h1 { margin: 2px 0 0; font-size: 24px; line-height: 1.1; }
+    h2 { font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--doux); margin: 0 0 6px; padding-bottom: 3px; border-bottom: 1px solid var(--trait); }
+    section { break-inside: avoid; margin-bottom: 11px; }
+    .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 11px; }
+    .kpi { border: 1px solid var(--trait); border-radius: 6px; padding: 5px 7px; }
+    .kpi b { display: block; font-size: 15px; } .kpi span { font-size: 9.5px; color: var(--doux); }
+    .deux { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+    #carte { height: 105mm; border: 1px solid var(--trait); border-radius: 6px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; } td, th { padding: 2.5px 3px; border-top: 1px solid var(--trait); text-align: left; }
+    th { font-weight: 500; color: var(--doux); font-size: 9.5px; border-top: 0; } .num { text-align: right; white-space: nowrap; }
+    .rues { columns: 2; column-gap: 12px; } .rues div { display: flex; justify-content: space-between; gap: 6px; break-inside: avoid; border-top: 1px solid var(--trait); padding: 2px 0; text-transform: capitalize; }
+    .rues span { color: var(--doux); }
+    ul { margin: 0; padding-left: 16px; } li { margin: 2px 0; }
+    footer { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--trait); color: var(--doux); font-size: 8.5px; }
+    .attente { padding: 60px; text-align: center; color: var(--doux); font-size: 14px; }
+    @page { size: A4; margin: 12mm 13mm; }
+    @media print { body { background: #fff; } .barre { display: none; } .feuille { margin: 0; padding: 0; box-shadow: none; width: auto; min-height: 0; } }
+  </style>
+</head>
+<body>
+  <div class="barre"><button id="imprimer">Imprimer / Enregistrer en PDF</button><span>Feuille de route d'un bureau de vote — données publiques agrégées, aucune donnée sur les électeurs.</span></div>
+  <div class="feuille" id="feuille"><div class="attente">Préparation de la feuille de route…</div></div>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+  <script>
+  (async () => {
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const nf = new Intl.NumberFormat('fr-FR'), n0 = (v) => (v == null || Number.isNaN(v) ? '—' : nf.format(Math.round(v)));
+    const pc = (v, d = 1) => (v == null ? '—' : v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' %');
+    const eur = (v) => (v == null ? '—' : Math.abs(v) >= 1e6 ? (v / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' M€' : Math.abs(v) >= 1e4 ? Math.round(v / 1e3) + ' k€' : n0(v) + ' €');
+    const api = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); };
+    const sur = (p) => p.catch(() => null);
+    const P = new URLSearchParams(location.search), bv = P.get('bv') || '', camp = P.get('camp') || 'Gauche', cible = P.get('cible') || 'legi', taux = +P.get('taux') || 7;
+    const com = bv.split('_')[0], feuille = $('#feuille');
+    $('#imprimer').onclick = () => window.print();
+    let d, info;
+    try {
+      [d, info] = await Promise.all([api(`/api/campagne/bureaux?level=com&code=${com}&camp=${encodeURIComponent(camp)}&cible=${cible}`), api(`/api/territoire/com/${com}`)]);
+    } catch (e) { feuille.innerHTML = '<div class="attente">Bureau introuvable.</div>'; return; }
+    const b = d.bureaux.find((x) => x.bv === bv);
+    if (!b) { feuille.innerHTML = '<div class="attente">Bureau introuvable.</div>'; return; }
+    const [voies, syn, aides, services] = await Promise.all([sur(api(`/api/campagne/voies?bv=${encodeURIComponent(bv)}`)), sur(api(`/api/plus/synthese/com/${com}`)), sur(api(`/api/plus/aides/com/${com}`)), sur(api(`/api/plus/services/com/${com}`))]);
+    document.title = `Feuille de route — ${info.nom}, bureau ${b.num}`;
+    const abstentionnistes = b.abst != null ? b.inscrits * b.abst / 100 : null, reserve = abstentionnistes != null ? abstentionnistes * (b.force || 0) / 100 : null;
+    const gain = reserve != null ? reserve * taux / 100 : null, interm = b.diff != null ? b.inscrits * Math.max(b.diff, 0) / 100 * (b.force || 0) / 100 : null;
+    const rang = [...d.bureaux].filter((x) => x.abst != null).sort((x, y) => (y.inscrits * y.abst * (y.force || 0)) - (x.inscrits * x.abst * (x.force || 0))).findIndex((x) => x.bv === bv) + 1;
+    const lieu = voies && voies.centre ? [voies.centre.lieu, voies.centre.adresse].filter(Boolean).join(', ') : '';
+    const v = (cle) => { const k = syn && syn.indicateurs.find((x) => x.cle === cle); return k ? k : null; };
+    const args = [];
+    if (aides && aides.dgf && aides.dgf.annees.length) { const a = aides.dgf.annees, c = aides.dgf.communes.dgf; const d0 = c[a[0]], d1 = c[a[a.length - 1]]; if (d0 && d1) args.push(`Dotation de l'État (DGF) : <b>${eur(d1)}</b> en ${a[a.length - 1]}, ${d1 >= d0 ? '+' : '−'}${Math.abs(100 * (d1 / d0 - 1)).toFixed(0)} % depuis ${a[0]}.`); }
+    if (aides && aides.dotations.n) args.push(`<b>${eur(aides.dotations.total)}</b> de subventions d'investissement de l'État pour ${n0(aides.dotations.n)} projets depuis 2020${aides.dotations.projets[0] ? ` ; le plus récent : « ${esc((aides.dotations.projets[0].intitule || '').slice(0, 90))} » (${eur(aides.dotations.projets[0].subvention)}).` : '.'}`);
+    const te = v('fin_taux_epargne'), cd = v('fin_desendettement');
+    if (te) args.push(`Finances de la commune : taux d'épargne brute de <b>${pc(te.valeur)}</b>${cd ? `, capacité de désendettement de <b>${cd.valeur.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ans</b>` : ''}.`);
+    const mg = v('apl_mg'); if (mg) args.push(`Accès aux médecins généralistes : <b>${mg.valeur.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}</b> consultations par habitant et par an (France ${mg.france.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}).`);
+    const ca = v('cambriolages'); if (ca) args.push(`Cambriolages : <b>${ca.valeur.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}</b> pour 1 000 habitants (France ${ca.france.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}).`);
+    if (services && services.qpv_n) args.push(`${n0(services.qpv_n)} quartier${services.qpv_n > 1 ? 's' : ''} prioritaire${services.qpv_n > 1 ? 's' : ''} dans la commune : ${services.qpv.slice(0, 4).map((q) => esc(q.nom)).join(', ')}.`);
+    feuille.innerHTML = `<header class="tete"><div><div class="niveau">Feuille de route · camp « ${esc(camp)} »</div><h1>${esc(info.nom)} — bureau ${esc(b.num)}</h1>
+        <div style="color:var(--doux);margin-top:3px">${lieu ? 'Lieu de vote : ' + esc(lieu) + ' · ' : ''}${b.type ? 'Bureau classé « ' + esc(b.type) + ' »' : ''}</div></div>
+        <div style="text-align:right;color:var(--doux);font-size:10px">éditée le ${new Date().toLocaleDateString('fr-FR')}<br>priorité n° ${rang} sur ${d.bureaux.length} bureaux</div></header>
+      <div class="kpis"><div class="kpi"><b>${n0(b.inscrits)}</b><span>inscrits</span></div><div class="kpi"><b>${pc(b.abst)}</b><span>abstention, ${esc(d.ref_cible ? d.ref_cible.nom.split(' — ')[0].toLowerCase() : '')}</span></div>
+        <div class="kpi"><b>${pc(b.force)}</b><span>score moyen du camp (4 derniers scrutins)</span></div><div class="kpi"><b>${n0(reserve)}</b><span>abstentionnistes proches du camp</span></div>
+        <div class="kpi"><b>${n0(gain)}</b><span>voix espérées du porte-à-porte</span></div></div>
+      <div class="deux"><section><h2>Périmètre du bureau</h2><div id="carte"></div></section>
+        <section><h2>Historique du bureau</h2><table><tr><th>Scrutin (1er tour)</th><th class="num">Abstention</th><th class="num">${esc(camp)}</th><th>En tête</th></tr>
+          ${d.historique.map((s) => { const x = b.serie[s.id]; return x ? `<tr><td>${esc(s.nom)}</td><td class="num">${pc(x.a)}</td><td class="num"><b>${x.c != null ? pc(x.c) : '—'}</b></td><td>${esc(x.t || '—')}</td></tr>` : ''; }).join('')}</table>
+          <div style="color:var(--doux);font-size:9.5px;margin-top:4px">${interm != null ? `Environ ${n0(interm)} électeurs proches du camp votent à la présidentielle mais pas au scrutin visé.` : ''}</div></section></div>
+      ${args.length ? `<section><h2>Arguments locaux — ${esc(info.nom)}</h2><ul>${args.map((a) => `<li>${a}</li>`).join('')}</ul></section>` : ''}
+      ${voies && voies.voies.length ? `<section><h2>Rues du bureau, par nombre d'adresses (${n0(voies.voies.length)}${voies.voies.length >= 200 ? ' premières' : ''})</h2><div class="rues">${voies.voies.slice(0, 120).map((x) => `<div>${esc(x.voie)}<span>${n0(x.n)}</span></div>`).join('')}</div></section>` : ''}
+      <footer>Sources : ministère de l'Intérieur (résultats par bureau de vote) ; INSEE, répertoire électoral unique 2022 (rues et contours des bureaux, susceptibles d'avoir changé depuis) ; OFGL, DGCL, DREES, SSMSI, ANCT. Les « voix espérées » supposent ${taux} % d'abstentionnistes proches convaincus par le porte-à-porte : c'est un ordre de grandeur, pas une prévision. Cette feuille ne contient aucune donnée personnelle.</footer>`;
+    try {
+      maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
+      const c = voies && voies.centre;
+      const map = new maplibregl.Map({ container: 'carte', center: c ? [c.lon, c.lat] : info.centre, zoom: c ? 12.5 : 12, interactive: true, preserveDrawingBuffer: true, attributionControl: { compact: true }, style: { version: 8,
+        sources: { ign: { type: 'raster', tileSize: 256, maxzoom: 18, attribution: '© IGN', tiles: ['https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}'] } },
+        layers: [{ id: 'ign', type: 'raster', source: 'ign' }] } });
+      map.on('style.load', () => {
+        map.addSource('bv', { type: 'vector', url: 'pmtiles://https://data-pipeline-open.s3.sbg.io.cloud.ovh.net/reu/reu-france-entiere-2022-06-01-v2.pmtiles' });
+        const f = ['==', ['get', 'codeBureauVote'], bv];
+        map.addLayer({ id: 'f', type: 'fill', source: 'bv', 'source-layer': 'repertoire-unique-electoral-polygons', filter: f, paint: { 'fill-color': '#f0a81c', 'fill-opacity': 0.22 } });
+        map.addLayer({ id: 'l', type: 'line', source: 'bv', 'source-layer': 'repertoire-unique-electoral-polygons', filter: f, paint: { 'line-color': '#161a26', 'line-width': 2.5 } });
+        // Une fois le contour chargé, cadrer la carte sur le bureau entier
+        map.once('idle', () => {
+          let b = [180, 90, -180, -90];
+          const tour = (x) => { if (typeof x[0] === 'number') b = [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[0]), Math.max(b[3], x[1])]; else x.forEach(tour); };
+          map.querySourceFeatures('bv', { sourceLayer: 'repertoire-unique-electoral-polygons', filter: f }).forEach((x) => tour(x.geometry.coordinates));
+          if (b[0] < b[2]) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 24, duration: 0, maxZoom: 16 });
+        });
+      });
+    } catch (e) { /* la carte est un plus : la feuille reste lisible sans elle */ }
+  })();
+  </script>
+</body>
+</html>

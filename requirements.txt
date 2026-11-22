@@ -2,3 +2,4 @@ flask
 duckdb
 requests
 gunicorn
+numpy

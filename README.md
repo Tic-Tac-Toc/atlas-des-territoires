@@ -90,3 +90,7 @@ Déploiement : `sh scripts/deploy.sh --plus`.
 ## Découpages de la carte
 
 `python scripts/build_zones.py` fusionne les communes en cantons, arrondissements, intercommunalités, bassins de vie, zones d'emploi et aires d'attraction (`data/geo/zones/`, envoyé au serveur par `deploy.sh --plus`). À relancer une fois par an ; demande `shapely` (`pip install -r requirements-dev.txt`), sur le poste de travail seulement.
+
+## Mode campagne
+
+Page à part (`/campagne`, lien dans le panneau « Sources et dates » de l'Atlas) : analyses par bureau de vote pour un camp politique — priorités de porte-à-porte, objectif de voix, électeurs intermittents, typologie des bureaux, reports de voix estimés, simulateur de second tour, lieux de passage, feuille de route imprimable par bureau (`/campagne/feuille`). Code : `app/campagne.py`, `app/static/campagne.*`. Uniquement des données publiques agrégées ; aucune donnée sur les électeurs.

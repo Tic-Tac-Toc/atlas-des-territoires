@@ -34,6 +34,8 @@ DREES = "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/53
 EDUC = "https://data.education.gouv.fr/api/explore/v2.1/catalog/datasets"
 SNCF = "https://ressources.data.sncf.com/api/explore/v2.1/catalog/datasets"
 OFGL = "https://data.ofgl.fr/api/explore/v2.1/catalog/datasets"
+S_REU = "https://static.data.gouv.fr/resources/bureaux-de-vote-et-adresses-de-leurs-electeurs"
+FIGES = {"reu_adresses.parquet", "reu_bv.parquet"}  # jamais retéléchargés, même avec --maj
 UA = {"User-Agent": "atlas-territoires/1.0"}
 
 AGREGATS_FIN = ["Recettes de fonctionnement", "Dépenses de fonctionnement", "Epargne brute", "Epargne nette",
@@ -83,6 +85,9 @@ FICHIERS = {
     "finances_communes.csv": OFGL + "/ofgl-base-communes-consolidee/exports/csv?" + urlencode({
         "select": "exer,insee,agregat,montant,ptot",
         "where": f"exer >= date'{datetime.date.today().year - 2}' and agregat in (" + ",".join(f'"{a}"' for a in AGREGATS_FIN) + ")"}),
+    # répertoire électoral unique (INSEE, 2022) : adresses rattachées à chaque bureau de vote — fichiers figés
+    "reu_adresses.parquet": S_REU + "/20230626-135723/table-adresses-reu.parquet",
+    "reu_bv.parquet": S_REU + "/20230626-135809/table-bv-reu.parquet",
     "zonages.zip": ("annee", "https://www.insee.fr/fr/statistiques/fichier/7671844/table-appartenance-geo-communes-{annee}.zip"),
 }
 NIVEAUX = "('COM', 'EPCI', 'DEP', 'REG', 'FRANCE')"
@@ -141,7 +146,7 @@ def telecharger(forcer=False):
             continue
         for fichier, url in cibles:
             dest = RAW / fichier
-            if dest.exists() and dest.stat().st_size > 1000 and not forcer:
+            if dest.exists() and dest.stat().st_size > 1000 and (not forcer or fichier in FIGES):
                 continue
             print("  téléchargement", fichier, flush=True)
             try:
@@ -385,6 +390,20 @@ def build():
         from read_csv_auto('{R}finances_communes.csv', all_varchar=true, delim=';') where insee is not null
         group by 1, 2, 3 qualify annee = max(annee) over (partition by code)""")
 
+    # ---- Bureaux de vote : rues, point central et lieu de vote (mode campagne)
+    etape("bv_voies", f"""create table bv_voies as
+        select b.id_brut_miom bv,
+               trim(regexp_replace(regexp_replace(a.geo_adresse, ' \\d{{5}} .*$', ''), '^\\d+\\s*(bis|ter|quater|[a-z])?\\s+', '', 'i')) voie,
+               sum(a.nb_adresses) n
+        from '{R}reu_adresses.parquet' a join '{R}reu_bv.parquet' b on b.id_brut_reu = a.id_brut_bv_reu
+        where a.geo_adresse is not null and b.id_brut_miom is not null group by 1, 2""")
+    etape("bv_centres", f"""create table bv_centres as
+        select b.id_brut_miom bv, sum(a.longitude * a.nb_adresses) / sum(a.nb_adresses) lon,
+               sum(a.latitude * a.nb_adresses) / sum(a.nb_adresses) lat, sum(a.nb_adresses) n,
+               any_value(b.libelle_reu) lieu, any_value(trim(coalesce(b.num_voie_reu, '') || ' ' || coalesce(b.voie_reu, ''))) adresse
+        from '{R}reu_adresses.parquet' a join '{R}reu_bv.parquet' b on b.id_brut_reu = a.id_brut_bv_reu
+        where a.longitude is not null and b.id_brut_miom is not null and a.nb_adresses > 0 group by 1""")
+
     # ---- Zonages : rattachement de chaque commune aux découpages supra-communaux (INSEE)
     fz = un(extraire("zonages") / "*.xlsx")
 
@@ -437,6 +456,8 @@ def build():
 
     c.execute("create index ix_zonage on zonage (zcom)")
     c.execute("create index ix_dgf on dgf (niveau, code)")
+    c.execute("create index ix_bv_voies on bv_voies (bv)")
+    c.execute("create index ix_bv_centres on bv_centres (bv)")
     c.execute("create index ix_finances on finances (code)")
     for t, cols in {"etabs": "com", "ips": "com", "hlm": "com", "gares": "com", "fs": "com", "delinq": "com", "apl": "com", "culture": "com", "fibre": "com", "dot": "com", "fv": "com",
                     "qpv": "com", "catnat": "com", "pprn": "com", "bpe": "niveau, code", "salaires": "niveau, code",
@@ -445,7 +466,7 @@ def build():
     # Garde-fou : une source tronquée ou dont le format a changé ne doit pas remplacer une base saine
     MINIMUMS = {"fs": 2000, "delinq": 3000000, "apl": 30000, "culture": 50000, "fibre": 30000, "dot": 80000, "fv": 15000,
                 "qpv": 1300, "pvd": 1200, "crte": 25000, "catnat": 150000, "pprn": 8000, "bpe": 600000, "salaires": 50000,
-                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000, "zonage": 34000, "zones": 4000, "dgf": 1500000, "finances": 250000}
+                "tourisme": 20000, "creations": 300000, "etabs": 50000, "ips": 30000, "hlm": 30000, "gares": 2000, "zonage": 34000, "zones": 4000, "dgf": 1500000, "finances": 250000, "bv_voies": 1000000, "bv_centres": 50000}
     trop_peu = {t: n for t, m in MINIMUMS.items() if (n := c.execute(f"select count(*) from {t}").fetchone()[0]) < m}
     if trop_peu:
         c.close()

@@ -12,7 +12,7 @@ import duckdb
 import requests
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import insee, plus
+from . import campagne, insee, plus
 from .zones import ZONES_DEC, zone_demandee, zone_filtre
 from . import nuances as nu
 
@@ -1152,6 +1152,19 @@ def api_selection_geo():
 def api_meta():
     m = q1("select strftime(construit_le, '%Y-%m-%d') d from meta")
     return jsonify({"base": m["d"], "niveaux": NIVEAUX, "familles": nu.FAMILLES})
+
+
+campagne.register(app, q, q1, filtre, lib_election, lambda: PLUS_OK)
+
+
+@app.get("/campagne")
+def page_campagne():
+    return send_from_directory(STATIC, "campagne.html")
+
+
+@app.get("/campagne/feuille")
+def page_campagne_feuille():
+    return send_from_directory(STATIC, "campagne-feuille.html")
 
 
 @app.get("/favicon.ico")

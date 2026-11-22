@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mode campagne — Atlas des territoires</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/campagne.css?v=1">
+</head>
+<body class="campagne">
+  <header>
+    <a class="logo" href="/"><img class="logo-mark" src="/static/logo.svg" alt="" width="26" height="26">Atlas</a>
+    <span class="mode">Mode campagne</span>
+    <div class="search">
+      <input id="q" type="search" placeholder="Commune, circonscription (« Ain 3 »), intercommunalité, département…" autocomplete="off">
+      <ul id="suggestions" hidden></ul>
+    </div>
+    <a class="btn" id="retour" href="/">← Retour à l'Atlas</a>
+  </header>
+  <main>
+    <aside id="panel">
+      <div id="titre"></div>
+      <div id="reglages"></div>
+      <div id="tabs" role="tablist"></div>
+      <div id="contenu"><div class="vide">Choisissez un territoire dans la barre de recherche pour commencer.</div></div>
+    </aside>
+    <section id="carte-zone">
+      <div id="map"></div>
+      <div id="legende" class="map-ctrl bottom-left" hidden></div>
+      <div id="bulle" hidden></div>
+    </section>
+  </main>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+  <script src="/static/campagne.js?v=1"></script>
+</body>
+</html>

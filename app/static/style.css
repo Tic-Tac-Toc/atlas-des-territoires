@@ -332,3 +332,8 @@ table.simple.tri th:hover { color: var(--encre); }
 .sel-ou-l { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 15px; }
 .sel-ou-l .btn { margin-left: auto; }
 #sel-zone-choix { margin-top: 8px; }
+.indic .etat { display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.indic .etat.bon { background: #e3f4e6; color: #1d6b2c; }
+.indic .etat.vigilance { background: #fdf0d3; color: #8a5a00; }
+.indic .etat.alerte { background: #fde4e8; color: #a4262c; }
+.sel-prets { margin-top: 10px; }

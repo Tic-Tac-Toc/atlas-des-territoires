@@ -1106,7 +1106,23 @@
     const lignes = ['Recettes de fonctionnement', 'Dépenses de fonctionnement', 'Epargne brute', 'Epargne nette', "Dépenses d'investissement", 'Encours de dette'];
     const eb = d.series['Epargne brute'] && d.series['Epargne brute'][der], dette = d.series['Encours de dette'] && d.series['Encours de dette'][der];
     const capa = eb && dette && eb.montant > 0 ? dette.montant / eb.montant : null;
-    contenu.innerHTML = bloc('Fonctionnement', '<div style="height:220px"><canvas id="g-fonct"></canvas></div>') +
+    // Santé financière : deux ratios de référence, avec les repères d'usage (Cour des comptes, Sénat, Banque des Territoires)
+    const SEUIL = { reg: 9, dep: 10 }[S.level] || 12;
+    const mont = (nom, a) => (d.series[nom] && d.series[nom][a] ? d.series[nom][a].montant : null);
+    const tauxEB = d.annees.map((a) => (mont('Recettes de fonctionnement', a) ? 100 * mont('Epargne brute', a) / mont('Recettes de fonctionnement', a) : null));
+    const cdd = d.annees.map((a) => (mont('Epargne brute', a) > 0 && mont('Encours de dette', a) != null ? mont('Encours de dette', a) / mont('Epargne brute', a) : null));
+    const tx = tauxEB[tauxEB.length - 1], an = cdd[cdd.length - 1], ebNeg = mont('Epargne brute', der) != null && mont('Epargne brute', der) <= 0;
+    const etatTx = tx == null ? null : tx < 7 ? ['alerte', "seuil d'alerte franchi"] : tx < 10 ? ['vigilance', 'zone de vigilance'] : ['bon', 'niveau satisfaisant'];
+    const etatAn = ebNeg ? ['alerte', 'épargne négative : la dette ne peut pas être remboursée'] : an == null ? null : an > 15 ? ['alerte', 'insolvabilité théorique'] : an > SEUIL ? ['alerte', `au-delà du plafond de ${SEUIL} ans`] : an > SEUIL - 4 ? ['vigilance', 'zone de vigilance'] : ['bon', 'niveau confortable'];
+    const pastille = (e) => (e ? `<small class="etat ${e[0]}">${e[1]}</small>` : '');
+    const sante = tx == null ? '' : bloc(`Santé financière ${esc(der)}`, `<div class="indics">
+        <div class="indic"><b>${pc(tx)}</b><span>Taux d'épargne brute</span>${pastille(etatTx)}</div>
+        <div class="indic"><b>${ebNeg ? '—' : an != null ? an.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' ans' : '—'}</b><span>Capacité de désendettement</span>${pastille(etatAn)}</div></div>
+      <div style="height:190px;margin-top:10px"><canvas id="g-sante"></canvas></div>
+      <div class="source"><b>Taux d'épargne brute</b> : part des recettes réelles de fonctionnement qui reste après les dépenses de fonctionnement, pour rembourser la dette et investir. En dessous de 7 %, seuil d'alerte ; au moins 8 à 10 % pour être jugé satisfaisant.<br>
+        <b>Capacité de désendettement</b> : nombre d'années d'épargne brute nécessaires pour rembourser toute la dette. Repère d'alerte : ${SEUIL} ans pour ${S.level === 'reg' ? 'une région' : S.level === 'dep' ? 'un département' : 'une commune ou une intercommunalité'} ; au-delà de 15 ans, la situation est considérée comme critique.<br>
+        Ces seuils sont des repères d'analyse, pas des règles : une collectivité peut les franchir une année à cause d'un investissement ponctuel.</div>`);
+    contenu.innerHTML = sante + bloc('Fonctionnement', '<div style="height:220px"><canvas id="g-fonct"></canvas></div>') +
       bloc('Investissement et dette', '<div style="height:220px"><canvas id="g-inv"></canvas></div>') +
       bloc(`Chiffres clés ${esc(der)}`, `<table class="simple"><tr><th></th><th class="num">Montant</th><th class="num">€ / hab.</th></tr>
         ${lignes.map((l) => { const v = d.series[l] && d.series[l][der]; return `<tr><td>${esc(l.replace('Epargne', 'Épargne'))}</td><td class="num">${v ? eur(v.montant) : '—'}</td><td class="num">${v ? n0(v.hab) : '—'}</td></tr>`; }).join('')}
@@ -1115,6 +1131,13 @@
     const base = { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { labels: { boxWidth: 10, boxHeight: 10 } }, tooltip: { callbacks: { label: (c) => `${c.dataset.label} : ${eur(c.parsed.y)}` } } },
       scales: { y: { ticks: { callback: (v) => eur(v) } } } };
+    if ($('#g-sante')) graphique($('#g-sante'), { data: { labels: d.annees, datasets: [
+      { type: 'bar', label: "Taux d'épargne brute (%)", data: tauxEB, backgroundColor: tauxEB.map((v) => (v == null ? '#ccc' : v < 7 ? '#e0566f' : v < 10 ? '#f0a81c' : '#3fa34d')), yAxisID: 'y' },
+      { type: 'line', label: 'Capacité de désendettement (années)', data: cdd, borderColor: '#161a26', backgroundColor: '#161a26', tension: 0.2, yAxisID: 'y2', spanGaps: true }] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { labels: { boxWidth: 10, boxHeight: 10, font: { size: 10.5 } } }, tooltip: { callbacks: { label: (c) => `${c.dataset.label} : ${c.parsed.y == null ? '—' : c.parsed.y.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}` } } },
+        scales: { y: { position: 'left', title: { display: true, text: '% des recettes', font: { size: 10.5 } }, ticks: { callback: (v) => v + ' %' } },
+          y2: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: 'années', font: { size: 10.5 } } } } } });
     graphique($('#g-fonct'), { data: { labels: d.annees, datasets: [
       { type: 'bar', label: 'Recettes', data: serie('Recettes de fonctionnement'), backgroundColor: '#3b82c4' },
       { type: 'bar', label: 'Dépenses', data: serie('Dépenses de fonctionnement'), backgroundColor: '#e0566f' },
@@ -1367,7 +1390,7 @@
     const dispo = S.critDispo.criteres, unites = S.critDispo.unites[S.level] || ['com'];
     const sel = lireSel();
     if (!unites.includes(sel.unite)) sel.unite = unites[0];
-    if (!Array.isArray(sel.criteres) || !sel.criteres.length) sel.criteres = [{ cle: 'terr:population', op: '>=', valeur: '' }, { cle: 'plus:fin_epargne', op: '>=', valeur: '' }];
+    if (!Array.isArray(sel.criteres) || !sel.criteres.length) sel.criteres = [{ cle: 'terr:population', op: '>=', valeur: '' }, { cle: 'plus:fin_taux_epargne', op: '>=', valeur: '' }];
     if (!S.elections.find((e) => e.id === sel.election)) sel.election = S.election;
     const info = (cle) => dispo.find((c) => c.cle === cle) || dispo[0];
     const groupes = [...new Set(dispo.map((c) => c.groupe))];
@@ -1393,6 +1416,9 @@
         <select id="sel-mode"><option value="et" ${sel.mode !== 'ou' ? 'selected' : ''}>tous les critères</option><option value="ou" ${sel.mode === 'ou' ? 'selected' : ''}>au moins un des critères</option></select> :</div>
       <div id="sel-crits">${sel.criteres.map(ligneCritere).join('')}</div>
       ${aElec() ? `<label class="sel-scrutin">Scrutin <select id="sel-scrutin">${S.elections.map((e) => `<option value="${e.id}" ${e.id === sel.election ? 'selected' : ''}>${esc(e.nom)}</option>`).join('')}</select></label>` : ''}
+      ${sel.unite === 'com' ? `<div class="liste-liens sel-prets"><span class="muted">Recherches prêtes :</span>
+        <a href="#" data-pret="fragile" title="Taux d'épargne brute sous 7 % et capacité de désendettement au-delà de 12 ans">communes en difficulté financière</a>
+        <a href="#" data-pret="solide" title="Taux d'épargne brute d'au moins 15 % et capacité de désendettement d'au plus 5 ans">communes aux finances solides</a></div>` : ''}
       <div class="sel-actions"><button class="btn" id="sel-ajout" ${sel.criteres.length >= 8 ? 'disabled' : ''}>+ Ajouter un critère</button>
         <button class="btn fort" id="sel-go">Rechercher</button></div>
       <div class="source">Ajoutez autant de critères que nécessaire (huit au plus) ; « entre » fixe une fourchette. Laissez un seuil vide pour afficher l'indicateur en colonne sans filtrer.</div>`;
@@ -1451,8 +1477,17 @@
       if (li) { const r = zProps[+li.dataset.i]; lire(); location.hash = lien(r.level, r.code, 'selection'); }
     });
     form.addEventListener('click', (e) => {
+      if (e.target.dataset.pret) {
+        e.preventDefault(); lire();
+        const pop = sel.criteres.find((c) => c.cle === 'terr:population') || { cle: 'terr:population', op: '>=', valeur: '' };
+        sel.mode = 'et';
+        sel.criteres = e.target.dataset.pret === 'fragile'
+          ? [pop, { cle: 'plus:fin_taux_epargne', op: '<=', valeur: '7' }, { cle: 'plus:fin_desendettement', op: '>=', valeur: '12' }]
+          : [pop, { cle: 'plus:fin_taux_epargne', op: '>=', valeur: '15' }, { cle: 'plus:fin_desendettement', op: '<=', valeur: '5' }];
+        ecrireSel(sel); dessiner(); chercher(); return;
+      }
       if (e.target.id === 'sel-changer') { const z = $('#sel-zone-choix'); z.hidden = !z.hidden; if (!z.hidden) $('#sel-zone-q').focus(); return; }
-      if (e.target.id === 'sel-ajout') { lire(); sel.criteres.push({ cle: 'insee:revenu', op: '>=', valeur: '' }); ecrireSel(sel); dessiner(); }
+      if (e.target.id === 'sel-ajout') { lire(); sel.criteres.push({ cle: 'plus:fin_desendettement', op: '<=', valeur: '' }); ecrireSel(sel); dessiner(); }
       else if (e.target.classList.contains('c-suppr')) { lire(); sel.criteres.splice(+e.target.closest('.crit').dataset.i, 1); ecrireSel(sel); dessiner(); }
       else if (e.target.id === 'sel-go') { lire(); chercher(); }
     });

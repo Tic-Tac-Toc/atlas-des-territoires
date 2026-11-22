@@ -337,3 +337,6 @@ table.simple.tri th:hover { color: var(--encre); }
 .indic .etat.vigilance { background: #fdf0d3; color: #8a5a00; }
 .indic .etat.alerte { background: #fde4e8; color: #a4262c; }
 .sel-prets { margin-top: 10px; }
+.sel-couleur { display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 8px; }
+.sel-couleur select { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--trait); border-radius: 8px; background: #fff; }
+#legende .note { font-size: 11.5px; color: var(--doux); margin-top: 4px; }

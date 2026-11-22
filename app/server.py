@@ -1090,7 +1090,8 @@ def api_selection():
         nom = connus[c["cle"]]["nom"]
         if c["cle"] == "elec:score":
             nom = f"Score : {c.get('score_nom') or c.get('score') or ''}"[:60]
-        colonnes.append({"nom": nom, "unite": connus[c["cle"]]["unite"], "format": fmt})
+        colonnes.append({"nom": nom, "unite": connus[c["cle"]]["unite"], "format": fmt, "op": c.get("op", ">="),
+                         "seuil": bool(str(c.get("valeur") or "").strip() or str(c.get("valeur2") or "").strip())})
 
     def garde(x, c):
         if x is None:
@@ -1125,6 +1126,26 @@ def api_selection():
                            "lon": u["lon"], "lat": u["lat"], "v": vs})
     lignes.sort(key=lambda r: -(r["population"] or 0))
     return jsonify({"total": len(lignes), "examines": len(unites), "unite": unite, "colonnes": colonnes, "lignes": lignes[:5000]})
+
+
+@app.post("/api/selection/geo")
+def api_selection_geo():
+    """Contours des territoires trouvés par une recherche, pour les colorier sur la carte."""
+    b = request.get_json(silent=True) or {}
+    unite = b.get("unite")
+    codes = [str(c) for c in (b.get("codes") or []) if _CODE.match(str(c))][:3000]
+    if unite == "com":
+        feats = _communes_codes(codes)
+    elif unite == "dep":
+        voulu = set(codes)
+        feats = [f for f in _static_geo("departements.geojson")["features"] if f["properties"]["code"] in voulu]
+    elif unite == "epci":
+        voulu = set(codes)
+        feats = [f for f in _zones_geo("epci", len(codes) > 400) if f["properties"]["code"] in voulu]
+    else:
+        abort(400)
+    return jsonify({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": f["geometry"], "properties": {"code": f["properties"]["code"]}} for f in feats]})
 
 
 @app.get("/api/meta")

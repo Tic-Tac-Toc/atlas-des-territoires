@@ -123,6 +123,7 @@
     map.addSource('contour', { type: 'geojson', data: VIDE });
     map.addSource('circos', { type: 'geojson', data: VIDE });
     map.addSource('points', { type: 'geojson', data: VIDE });
+    map.addSource('sel', { type: 'geojson', data: VIDE, promoteId: 'code' });
     map.addSource('bv', { type: 'vector', url: BV_URL });
     map.addSource('cadastre', { type: 'vector', url: 'https://openmaptiles.geo.data.gouv.fr/data/cadastre.json' });
 
@@ -145,6 +146,9 @@
       layout: { visibility: 'none' }, paint: { 'fill-color': '#78350f', 'fill-opacity': 0.25 } });
     map.addLayer({ id: 'circos-line', type: 'line', source: 'circos',
       paint: { 'line-color': '#161a26', 'line-width': 1.6, 'line-dasharray': [3, 2] } });
+    // Résultats d'une recherche : territoires coloriés selon le critère choisi
+    map.addLayer({ id: 'sel-fill', type: 'fill', source: 'sel', paint: { 'fill-color': ['coalesce', ['get', '_c'], '#c2410c'], 'fill-opacity': 0.82 } });
+    map.addLayer({ id: 'sel-line', type: 'line', source: 'sel', paint: { 'line-color': '#fff', 'line-width': 0.6, 'line-opacity': 0.9 } });
     map.addLayer({ id: 'contour-line', type: 'line', source: 'contour', paint: { 'line-color': '#161a26', 'line-width': 2 } });
     map.addSource('villes', { type: 'geojson', data: VIDE });
     map.addSource('prog', { type: 'geojson', data: VIDE });
@@ -198,7 +202,7 @@
         : `<small>${esc(S.carte.titre)} : ${pc(v.v)}</small>`;
     };
     map.on('mousemove', 'enfants-fill', (e) => {
-      if (surPoint(e.point)) return;
+      if (surPoint(e.point) || (S.selAffichee && map.queryRenderedFeatures(e.point, { layers: ['sel-fill'] }).length)) return;
       const f = e.features[0];
       if (survol !== f.id) { quitter(); survol = f.id; map.setFeatureState({ source: 'enfants', id: f.id }, { survol: true }); }
       map.getCanvas().style.cursor = 'pointer';
@@ -230,7 +234,7 @@
       location.hash = lien('com', e.features[0].properties.code, S.tab);
     });
     map.on('click', 'enfants-fill', (e) => {
-      if (surPoint(e.point)) return;
+      if (surPoint(e.point) || (S.selAffichee && map.queryRenderedFeatures(e.point, { layers: ['sel-fill'] }).length)) return;
       const p = e.features[0].properties;
       if (!NIVEAUX[p.level]) return;  // cantons, bassins de vie… : pas de fiche dédiée
       location.hash = lien(p.level, p.code, ONGLETS_PAR_NIVEAU[p.level].includes(S.tab) ? S.tab : 'synthese');
@@ -253,6 +257,15 @@
         `<b>Parcelle ${esc(p.section || '')} ${esc(p.numero || '')}</b><br>Identifiant : ${esc(p.id || '')}` +
         (p.contenance ? `<br>Contenance : ${n0(p.contenance)} m²` : '')).addTo(map);
     });
+    map.on('mousemove', 'sel-fill', (e) => {
+      if (surPoint(e.point)) return;
+      const p = e.features[0].properties, d = S.selDonnees && S.selDonnees(), l = d && d.lignes.find((x) => x.code === p.code);
+      map.getCanvas().style.cursor = 'pointer';
+      bulle.innerHTML = `<b>${esc(p.nom || '')}</b>` + (l ? `<small>${[`${n0(l.population)} habitants`, ...l.v.map((x, i) => (d.colonnes[i].nom === 'Population' || x == null ? null : `${esc(d.colonnes[i].nom)} : ${d.colonnes[i].format === 'bool' ? 'oui' : fmtVal(x, d.colonnes[i].format)}`)).filter(Boolean)].join('<br>')}</small>` : '');
+      bulle.style.left = e.point.x + 'px'; bulle.style.top = e.point.y + 'px'; bulle.hidden = false;
+    });
+    map.on('mouseleave', 'sel-fill', quitter);
+    map.on('click', 'sel-fill', (e) => { if (surPoint(e.point)) return; const p = e.features[0].properties; if (NIVEAUX[p.level]) location.hash = lien(p.level, p.code); });
     ['lieux-fs', 'lieux-culture', 'lieux-gares', 'lieux-etabs', 'qpv-fill'].forEach((couche) => {
       map.on('mousemove', couche, (e) => {
         if (couche === 'qpv-fill' && surPoint(e.point)) return;
@@ -1495,7 +1508,37 @@
     dessiner();
     chargerScores();
 
-    let tri = { col: -1, sens: -1 }, donnees = null;
+    let tri = { col: -1, sens: -1 }, donnees = null, colCouleur = null;
+    const COUL_SEL = '#c2410c';
+    // Dégradé : plus le territoire dépasse le seuil du critère choisi, plus il est foncé
+    function colorier() {
+      const d = donnees; if (!d || !d.geo) return;
+      const cols = d.colonnes.map((c, i) => ({ ...c, i })).filter((c) => c.format !== 'bool');
+      if (colCouleur == null || !cols.find((c) => c.i === colCouleur)) colCouleur = (cols.find((c) => c.seuil && c.nom !== 'Population') || cols.find((c) => c.seuil) || cols[0] || { i: -1 }).i;
+      const col = d.colonnes[colCouleur], inverse = col && col.op === '<=';
+      const val = (l) => (colCouleur === -1 ? l.population : l.v[colCouleur]);
+      const tries = d.lignes.map(val).filter((x) => x != null).sort((a, b) => a - b);
+      const qt = (p) => tries[Math.min(tries.length - 1, Math.floor(p * (tries.length - 1)))];
+      const min = qt(0.03), max = qt(0.97);
+      const par = Object.fromEntries(d.lignes.map((l) => [l.code, val(l)]));
+      d.geo.features.forEach((f) => {
+        const x = par[f.properties.code];
+        let t = x == null || max === min ? 0.7 : Math.max(0, Math.min(1, (x - min) / (max - min)));
+        if (inverse) t = 1 - t;
+        f.properties._c = melange(COUL_SEL, 0.3 + 0.7 * t);
+      });
+      map.getSource('sel').setData({ type: 'FeatureCollection', features: d.geo.features });
+      S.selAffichee = true;
+      const fm = (x) => (colCouleur === -1 ? n0(x) : fmtCol(x, col.format));
+      const el = $('#legende');
+      el.innerHTML = `<h4>${n0(d.total)} ${UNITES_LIB[d.unite]} trouvé${d.total > 1 ? (d.unite === 'com' ? 'es' : 's') : (d.unite === 'com' ? 'e' : '')}</h4>` +
+        (tries.length > 1 && max !== min ? `<div>${esc(colCouleur === -1 ? 'Population' : col.nom)} ${col && col.unite ? `<span class="muted">(${esc(col.unite)})</span>` : ''}</div>
+          <div class="degrade" style="background:linear-gradient(90deg, ${melange(COUL_SEL, inverse ? 1 : 0.3)}, ${melange(COUL_SEL, inverse ? 0.3 : 1)})"></div>
+          <div class="bornes"><span>${fm(min)}</span><span>${fm(max)}</span></div>
+          <div class="note">${inverse ? 'Plus foncé : valeur plus basse, donc critère plus largement rempli.' : 'Plus foncé : valeur plus élevée.'}</div>` : '') +
+        (d.total > d.geo.features.length ? `<div class="note">${n0(d.geo.features.length)} territoires dessinés.</div>` : '');
+      el.hidden = false;
+    }
     const fmtCol = (v, f) => (v == null ? '—' : f === 'bool' ? 'oui' : fmtVal(v, f));
     const rendre = () => {
       const d = donnees, res = $('#sel-res');
@@ -1504,15 +1547,18 @@
       else lignes.sort((a, b) => tri.sens * (((tri.col === -1 ? a.population : a.v[tri.col]) ?? -Infinity) - ((tri.col === -1 ? b.population : b.v[tri.col]) ?? -Infinity)));
       const fleche = (i) => (tri.col === i ? (tri.sens < 0 ? ' ▾' : ' ▴') : '');
       const max = 300;
+      const colsCoul = d.colonnes.map((c, i) => ({ ...c, i })).filter((c) => c.format !== 'bool' && c.nom !== 'Population');
       res.innerHTML = bloc(`${n0(d.total)} ${UNITES_LIB[d.unite]} sur ${n0(d.examines)}`, d.total ? `
+        <label class="sel-couleur">Colorer la carte selon <select id="sel-couleur"><option value="-1" ${colCouleur === -1 ? 'selected' : ''}>Population</option>${colsCoul.map((c) => `<option value="${c.i}" ${c.i === colCouleur ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}</select></label>
         <div class="table-large"><table class="simple tri"><tr><th data-c="-2">Nom${fleche(-2)}</th><th class="num" data-c="-1">Population${fleche(-1)}</th>
           ${d.colonnes.map((c, i) => (c.nom === 'Population' ? '' : `<th class="num" data-c="${i}" title="${esc(c.unite)}">${esc(c.nom)}${fleche(i)}</th>`)).join('')}</tr>
           ${lignes.slice(0, max).map((l) => `<tr class="clic" data-lien="${lien(l.level, l.code)}"><td>${esc(l.nom)}${l.level === 'com' ? ` <small class="muted">${esc(l.code.slice(0, l.code.startsWith('97') ? 3 : 2))}</small>` : ''}</td><td class="num">${n0(l.population)}</td>${l.v.map((x, i) => (d.colonnes[i].nom === 'Population' ? '' : `<td class="num">${fmtCol(x, d.colonnes[i].format)}</td>`)).join('')}</tr>`).join('')}</table></div>
         ${d.total > max ? `<div class="source">Les ${max} premiers résultats sont affichés ; l'export contient les ${n0(Math.min(d.total, 5000))} premiers par population.</div>` : ''}
-        <div class="source">Chaque résultat est un point sur la carte${d.total > 1500 ? ' (les 1 500 plus peuplés)' : ''}. Cliquez sur un en-tête pour trier, sur une ligne pour ouvrir le territoire.</div>`
+        <div class="source">Les territoires trouvés sont coloriés sur la carte${d.total > 3000 ? ' (les 3 000 plus peuplés)' : ''}, du plus clair au plus foncé selon le critère choisi ci-dessus. Cliquez sur un en-tête pour trier, sur une ligne pour ouvrir le territoire.</div>`
         : '<div class="vide">Aucun territoire ne remplit tous ces critères. Essayez d\'assouplir un seuil.</div>',
         d.total ? '<button class="btn mini" id="sel-csv">Exporter (CSV)</button>' : '');
       res.querySelectorAll('th[data-c]').forEach((th) => th.addEventListener('click', () => { const c = +th.dataset.c; tri = { col: c, sens: tri.col === c ? -tri.sens : (c === -2 ? 1 : -1) }; rendre(); }));
+      if ($('#sel-couleur')) $('#sel-couleur').addEventListener('change', (e) => { colCouleur = +e.target.value; colorier(); });
       res.querySelectorAll('tr[data-lien]').forEach((tr) => tr.addEventListener('click', () => { location.hash = tr.dataset.lien; }));
       if ($('#sel-csv')) $('#sel-csv').addEventListener('click', () => {
         const q2 = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
@@ -1524,6 +1570,7 @@
         a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       });
     };
+    S.selDonnees = () => donnees;
     async function chercher() {
       const res = $('#sel-res');
       res.innerHTML = attente;
@@ -1533,10 +1580,26 @@
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.erreur || `Erreur ${r.status}`);
         if (jeton !== S.jeton || S.tab !== 'selection') return;
-        donnees = d; tri = { col: -1, sens: -1 };
+        donnees = d; tri = { col: -1, sens: -1 }; colCouleur = null;
+        const cc = d.colonnes.map((c, i) => ({ ...c, i })).filter((c) => c.format !== 'bool');
+        colCouleur = (cc.find((c) => c.seuil && c.nom !== 'Population') || cc.find((c) => c.seuil) || cc[0] || { i: -1 }).i;
         rendre();
         await quandCarte;
-        const pts = d.lignes.filter((l) => l.lon != null && l.lat != null).slice(0, 1500);
+        map.getSource('points').setData(VIDE);
+        // Contours des résultats (3 000 au plus), coloriés par colorier()
+        const geo = d.total ? await fetch('/api/selection/geo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ unite: d.unite, codes: d.lignes.slice(0, 3000).map((l) => l.code) }) }).then((x) => (x.ok ? x.json() : null)).catch(() => null) : { features: [] };
+        if (jeton !== S.jeton || S.tab !== 'selection') return;
+        if (geo) {
+          const par = Object.fromEntries(d.lignes.map((l) => [l.code, l]));
+          geo.features.forEach((f) => { const l = par[f.properties.code]; if (l) Object.assign(f.properties, { nom: l.nom, level: l.level }); });
+          donnees.geo = geo;
+          colorier();
+          const b = etendue(geo.features);
+          if (b) map.fitBounds(b, { padding: { top: 90, bottom: 70, left: 40, right: 40 }, duration: 600, maxZoom: 11 });
+          return;
+        }
+        const pts = d.lignes.filter((l) => l.lon != null && l.lat != null).slice(0, 1500);  // secours : points si les contours manquent
         map.getSource('points').setData({ type: 'FeatureCollection', features: pts.map((l) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [l.lon, l.lat] },
           properties: { nom: l.nom, lien: lien(l.level, l.code), adresse: [`${n0(l.population)} habitants`, ...l.v.map((x, i) => (d.colonnes[i].nom === 'Population' ? null : `${d.colonnes[i].nom} : ${fmtCol(x, d.colonnes[i].format)}`)).filter(Boolean)].join(' · ') } })) });
       } catch (e) { res.innerHTML = `<div class="bloc erreur">Recherche impossible : ${esc(e.message)}</div>`; }
@@ -1549,6 +1612,7 @@
     nettoyerGraphiques();
     const jeton = S.jeton;
     if (carteProte && !['economie', 'selection'].includes(S.tab)) map.getSource('points').setData(VIDE);
+    if (carteProte && S.tab !== 'selection' && S.selAffichee) { map.getSource('sel').setData(VIDE); S.selAffichee = false; if (!S.carte) $('#legende').hidden = true; }
     try { await RENDUS[S.tab](jeton); } catch (e) {
       if (jeton === S.jeton) contenu.innerHTML = `<div class="bloc erreur">Impossible de charger ces données : ${esc(e.message)}</div>`;
     }

@@ -148,7 +148,8 @@
       paint: { 'line-color': '#161a26', 'line-width': 1.6, 'line-dasharray': [3, 2] } });
     // Résultats d'une recherche : territoires coloriés selon le critère choisi
     map.addLayer({ id: 'sel-fill', type: 'fill', source: 'sel', paint: { 'fill-color': ['coalesce', ['get', '_c'], '#c2410c'], 'fill-opacity': 0.82 } });
-    map.addLayer({ id: 'sel-line', type: 'line', source: 'sel', paint: { 'line-color': '#fff', 'line-width': 0.6, 'line-opacity': 0.9 } });
+    map.addLayer({ id: 'sel-line', type: 'line', source: 'sel', paint: { 'line-color': ['case', ['boolean', ['feature-state', 'survol'], false], '#161a26', '#fff'],
+      'line-width': ['case', ['boolean', ['feature-state', 'survol'], false], 2.6, 0.6], 'line-opacity': 0.95 } });
     map.addLayer({ id: 'contour-line', type: 'line', source: 'contour', paint: { 'line-color': '#161a26', 'line-width': 2 } });
     map.addSource('villes', { type: 'geojson', data: VIDE });
     map.addSource('prog', { type: 'geojson', data: VIDE });
@@ -188,7 +189,9 @@
 
     const bulle = $('#bulle');
     let survol = null;
+    let survolSel = null;
     const quitter = () => {
+      if (survolSel != null) { map.setFeatureState({ source: 'sel', id: survolSel }, { survol: false }); survolSel = null; }
       if (survol != null) map.setFeatureState({ source: 'enfants', id: survol }, { survol: false });
       survol = null; bulle.hidden = true; map.getCanvas().style.cursor = '';
     };
@@ -260,6 +263,7 @@
     map.on('mousemove', 'sel-fill', (e) => {
       if (surPoint(e.point)) return;
       const p = e.features[0].properties, d = S.selDonnees && S.selDonnees(), l = d && d.lignes.find((x) => x.code === p.code);
+      if (survolSel !== p.code) { quitter(); survolSel = p.code; map.setFeatureState({ source: 'sel', id: p.code }, { survol: true }); }
       map.getCanvas().style.cursor = 'pointer';
       bulle.innerHTML = `<b>${esc(p.nom || '')}</b>` + (l ? `<small>${[`${n0(l.population)} habitants`, ...l.v.map((x, i) => (d.colonnes[i].nom === 'Population' || x == null ? null : `${esc(d.colonnes[i].nom)} : ${d.colonnes[i].format === 'bool' ? 'oui' : fmtVal(x, d.colonnes[i].format)}`)).filter(Boolean)].join('<br>')}</small>` : '');
       bulle.style.left = e.point.x + 'px'; bulle.style.top = e.point.y + 'px'; bulle.hidden = false;

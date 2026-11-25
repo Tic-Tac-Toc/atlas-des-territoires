@@ -1,7 +1,7 @@
 """Indicateurs INSEE (recensement, Filosofi, état civil) issus du « dossier complet »."""
 from flask import jsonify, request
 
-from .zones import zone_demandee, zone_filtre
+from .zones import zone_col, zone_demandee, zone_filtre
 
 NIVEAU = {"com": "COM", "dep": "DEP", "reg": "REG", "epci": "EPCI"}
 
@@ -199,9 +199,11 @@ def register(app, q, q1, filtre_communes):
         cle_sql, jointure = "code", ""
         zt = zone_demandee(level)
         if zt:  # somme des communes de chaque zone
-            niveau, cle_sql, jointure = "COM", f"z.{zt}", "join plus.zonage z on z.zcom = insee.code"
+            niveau, cle_sql, jointure = "COM", f"z.{zone_col(zt)}", "join plus.zonage z on z.zcom = insee.code"
             w, p = zone_filtre(zt, level, code)
-            if zt == "epci":  # niveau publié par l'INSEE : valeurs exactes, médianes comprises
+            if zt == "region":  # niveau publié par l'INSEE
+                niveau, cle_sql, jointure, w, p = "REG", "code", "", "true", []
+            elif zt == "epci":  # niveau publié par l'INSEE : valeurs exactes, médianes comprises
                 niveau, cle_sql, jointure = "EPCI", "code", ""
                 w = "true" if level == "fr" else f"code in (select epci from plus.zonage where {'zreg' if level == 'reg' else 'zdep'} = ?)"
             elif cle in INDICATEURS and INDICATEURS[cle][3] is None:

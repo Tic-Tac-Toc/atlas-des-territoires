@@ -13,7 +13,7 @@ import requests
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 from . import campagne, insee, plus
-from .zones import ZONES_DEC, zone_demandee, zone_filtre
+from .zones import ZONES_DEC, zone_col, zone_demandee, zone_filtre
 from . import nuances as nu
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -358,7 +358,7 @@ def api_geo(level, code):
         contour = []
         if level == "dep":
             contour = [f for f in _static_geo("departements.geojson")["features"] if f["properties"]["code"] == code]
-        return jsonify({"type": "FeatureCollection", "features": feats, "enfant": "epci" if zt == "epci" else "zone",
+        return jsonify({"type": "FeatureCollection", "features": feats, "enfant": {"epci": "epci", "region": "reg"}.get(zt, "zone"),
                         "zone": ZONES_DEC[zt], "contour": contour})
     if level in ("fr", "reg"):
         fc = _static_geo("departements.geojson")
@@ -504,7 +504,7 @@ def api_carte():
     w, p = filtre(level, code)
     zt = zone_demandee(level)
     if zt:  # résultats des communes regroupés par zone
-        col = f"z.{zt}"
+        col = f"z.{zone_col(zt)}"
         tg, tc = (f"{x} t join plus.zonage z on z.zcom = t.com" for x in ("gen_com", "cand_com"))
         w, p = zone_filtre(zt, level, code)
     mode = mode_groupe(election, level, code)

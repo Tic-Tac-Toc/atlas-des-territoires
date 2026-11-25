@@ -28,7 +28,7 @@
   const voisinage = () => (S.level === 'com' && estInsee() && S.info ? (S.info.epci ? { level: 'epci', code: S.info.epci, nom: S.info.epci_nom } : { level: 'dep', code: S.info.dep, nom: 'département' }) : null);
   const parCirco = () => S.decoupage === 'circo' && ['fr', 'reg', 'dep'].includes(S.level);
   const DEC_ZONES = { canton: 'Par canton', arr: 'Par arrondissement', epci: 'Par intercommunalité', bassin: 'Par bassin de vie', ze: "Par zone d'emploi", aav: "Par aire d'attraction" };
-  const decoupageActif = () => (['fr', 'reg', 'dep'].includes(S.level) && (S.decoupage === 'circo' || DEC_ZONES[S.decoupage]) ? S.decoupage : '');
+  const decoupageActif = () => (S.level === 'fr' && S.decoupage === 'region' ? 'region' : ['fr', 'reg', 'dep'].includes(S.level) && (S.decoupage === 'circo' || DEC_ZONES[S.decoupage]) ? S.decoupage : '');
   const suffixeDecoupage = () => (decoupageActif() ? 'decoupage=' + decoupageActif() : '');
   const dateFr = (s) => (s ? s.split('-').reverse().join('/') : '');
   const nomPropre = (prenom, nom) => `${prenom || ''} ${nom || ''}`.trim();
@@ -626,7 +626,7 @@
     sel.innerHTML = Object.keys(groupes).sort((a, b) => b - a).map((a) =>
       `<optgroup label="${a}">${groupes[a].map((e) => `<option value="${e.id}" ${e.id === S.election ? 'selected' : ''}>${esc(e.nom)}</option>`).join('')}</optgroup>`).join('');
     const zones = Object.entries(DEC_ZONES);
-    const dec = { fr: [['', 'Par département'], ['circo', 'Par circonscription'], ...zones], reg: [['', 'Par département'], ['circo', 'Par circonscription'], ...zones], dep: [['', 'Par commune'], ['circo', 'Par circonscription'], ...zones] }[S.level];
+    const dec = { fr: [['', 'Par département'], ['region', 'Par région'], ['circo', 'Par circonscription'], ...zones], reg: [['', 'Par département'], ['circo', 'Par circonscription'], ...zones], dep: [['', 'Par commune'], ['circo', 'Par circonscription'], ...zones] }[S.level];
     $('#sel-decoupage').hidden = !dec;
     if (dec) $('#sel-decoupage').innerHTML = dec.map(([v, l]) => `<option value="${v}" ${v === decoupageActif() ? 'selected' : ''}>${l}</option>`).join('');
     const m = $('#sel-metric');

@@ -7,7 +7,7 @@ import json
 
 from flask import abort, jsonify, request
 
-from .zones import zone_demandee, zone_filtre
+from .zones import zone_col, zone_demandee, zone_filtre
 
 NIV = {"fr": "FRANCE", "reg": "REG", "dep": "DEP", "epci": "EPCI", "com": "COM"}
 
@@ -521,6 +521,9 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
         base = {"metric": "insee", "format": fmt, "couleur": coul, "titre": lib, "unite": unite, "source": source}
         par_circo = a.get("decoupage") == "circo" and level in ("fr", "reg", "dep")
         zt = zone_demandee(level)
+        if sql is None and zt == "region":  # salaire publié à l'échelle des régions
+            rows = q("select code, v from plus.salaires where niveau = 'REG' and sexe = '_T' and pcs = '_T'")
+            return jsonify({**base, "valeurs": {r["code"]: {"v": round(r["v"])} for r in rows}})
         if sql is None and zt == "epci":  # salaire publié à l'échelle des intercommunalités
             w, p = zone_filtre(zt, level, code)
             w = "true" if level == "fr" else f"code in (select epci from plus.zonage where {'zreg' if level == 'reg' else 'zdep'} = ?)"
@@ -540,7 +543,7 @@ def register(app, con, q, q1, communes_du_territoire, ARR, chemin):
             rows = q(f"select code, v from plus.salaires where niveau = ? and sexe = '_T' and pcs = '_T' and {w}", [niveau] + p)
             return jsonify({**base, "valeurs": {r["code"]: {"v": round(r["v"])} for r in rows}})
         if zt:
-            cle_sql, jointure = f"z.{zt}", "join plus.zonage z on z.zcom = s.com"
+            cle_sql, jointure = f"z.{zone_col(zt)}", "join plus.zonage z on z.zcom = s.com"
             w, p = zone_filtre(zt, level, code)
         elif par_circo:
             cle_sql, jointure = "k.circo", "join com_circo k on k.com = s.com"
